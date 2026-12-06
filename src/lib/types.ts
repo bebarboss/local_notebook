@@ -207,7 +207,29 @@ export interface ModelConfig {
   hidden: boolean;
 }
 
+/** Setup / Settings provider row — BotAsk catalogue + Gosoft (API key / endpoint only). */
+export type ProviderId =
+  | "gosoft"
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "xai"
+  | "cloudflare"
+  | "trustedrouter"
+  | "privatemode"
+  | "openai-compatible";
+
+export interface ProviderOption {
+  id: ProviderId;
+  name: string;
+  summary: string;
+  defaultUrl: string;
+  /** URL is fixed for named providers; editable for openai-compatible / Cloudflare. */
+  urlLocked: boolean;
+}
+
 export interface GatewayInfo {
+  provider: ProviderId;
   groupName: string;
   displayName: string;
   url: string;
@@ -218,6 +240,8 @@ export interface GatewayInfo {
   lastTestAt: number | null;
   lastTestPassed: number | null;
   lastTestTotal: number | null;
+  /** LiteLLM usage dashboard — Gosoft Gateway only. */
+  usageSupported: boolean;
 }
 
 export type GatewayState = "unknown" | "ok" | "unreachable" | "error";
@@ -316,6 +340,10 @@ export interface Settings {
   knowledgeDupThreshold: number;
   /** coding mode: extra command prefixes the agent may run (on top of project defaults) */
   codeCommands: string[];
+  /** allow docask-cli serve / BotAsk MCP to read indexes on localhost */
+  externalMcp: boolean;
+  /** allow external MCP/CLI to save knowledge notes (requires externalMcp) */
+  externalMcpWrite: boolean;
 }
 
 
@@ -530,6 +558,14 @@ export interface CodePermissionRequest {
   requestId: string;
   chatId: string;
   path: string;
+}
+
+/** docs/chat ask_user mid-turn — choices empty means free-text reply */
+export interface UserPromptRequest {
+  requestId: string;
+  chatId: string;
+  question: string;
+  choices: string[];
 }
 
 export interface AppInfo {

@@ -5,18 +5,55 @@ import { api } from "../lib/api";
 import type { ModelConfig, TestResult } from "../lib/types";
 import { Switch } from "./ui";
 
-export function keyFormatError(key: string): string | null {
+export function keyFormatError(key: string, provider: string = "gosoft"): string | null {
   const k = key.trim();
   if (!k) return "กรุณาใส่ API Key";
   if (/\s/.test(k)) return "Key ต้องไม่มีช่องว่าง";
-  if (!k.startsWith("sk-")) return "Key ต้องขึ้นต้นด้วย sk-";
-  if (k.length < 12) return "Key สั้นเกินไป";
-  return null;
+  switch (provider) {
+    case "gosoft":
+    case "openai":
+      if (!k.startsWith("sk-")) return "Key ต้องขึ้นต้นด้วย sk-";
+      if (k.length < 12) return "Key สั้นเกินไป";
+      return null;
+    case "anthropic":
+      if (!k.startsWith("sk-ant-") && !k.startsWith("sk-")) return "Key Anthropic มักขึ้นต้นด้วย sk-ant-";
+      if (k.length < 12) return "Key สั้นเกินไป";
+      return null;
+    case "google":
+      if (k.length < 20) return "Key สั้นเกินไป";
+      return null;
+    case "xai":
+    case "cloudflare":
+    case "trustedrouter":
+    case "privatemode":
+    case "openai-compatible":
+      if (k.length < 8) return "Key สั้นเกินไป";
+      return null;
+    default:
+      if (k.length < 8) return "Key สั้นเกินไป";
+      return null;
+  }
 }
 
-export function ApiKeyField({ value, onChange, savedLast4 }: { value: string; onChange: (v: string) => void; savedLast4: string | null }) {
+export function ApiKeyField({
+  value,
+  onChange,
+  savedLast4,
+  provider = "gosoft",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  savedLast4: string | null;
+  provider?: string;
+}) {
   const [show, setShow] = useState(false);
-  const err = value ? keyFormatError(value) : null;
+  const err = value ? keyFormatError(value, provider) : null;
+  const skStyle = provider === "gosoft" || provider === "openai" || provider === "anthropic";
+  const placeholderFresh =
+    provider === "anthropic" ? "sk-ant-..." :
+    provider === "google" ? "AIza..." :
+    skStyle ? "sk-..." :
+    "API key";
   return (
     <div className="field">
       <label htmlFor="apikey">API Key</label>
@@ -28,7 +65,11 @@ export function ApiKeyField({ value, onChange, savedLast4 }: { value: string; on
           autoComplete="off"
           spellCheck={false}
           value={value}
-          placeholder={savedLast4 ? `sk-•••••••• ${savedLast4} (บันทึกแล้ว)` : "sk-..."}
+          placeholder={
+            savedLast4
+              ? `${skStyle ? (provider === "anthropic" ? "sk-ant-" : "sk-") : ""}•••••••• ${savedLast4} (บันทึกแล้ว)`
+              : placeholderFresh
+          }
           onChange={(e) => onChange(e.target.value)}
           onCopy={(e) => e.preventDefault()}
           onCut={(e) => e.preventDefault()}
@@ -41,34 +82,85 @@ export function ApiKeyField({ value, onChange, savedLast4 }: { value: string; on
         </button>
       </div>
       <span id="apikey-hint" style={{ fontSize: 12 }} className={value && !err ? "ok-text" : undefined}>
-        {!value ? <span className="muted">{savedLast4 ? "เว้นว่างไว้เพื่อใช้ Key เดิม" : "รูปแบบ: ขึ้นต้นด้วย sk- และไม่มีช่องว่าง"}</span> : err ? <span style={{ color: "var(--err-text)" }}>{err}</span> : "✓ รูปแบบถูกต้อง"}
+        {!value ? (
+          <span className="muted">
+            {savedLast4
+              ? "เว้นว่างไว้เพื่อใช้ Key เดิม"
+              : skStyle
+                ? "รูปแบบ: ขึ้นต้นด้วย sk- และไม่มีช่องว่าง"
+                : "ใส่ API key ของ endpoint นี้"}
+          </span>
+        ) : err ? (
+          <span style={{ color: "var(--err-text)" }}>{err}</span>
+        ) : (
+          "✓ รูปแบบถูกต้อง"
+        )}
       </span>
     </div>
   );
 }
 
-export function SecurityNotes() {
+export function SecurityNotes({ provider = "gosoft" }: { provider?: string }) {
   return (
     <>
-      <div className="warn-box"><strong>ความปลอดภัย:</strong> ใช้ Virtual Key รายบุคคลเท่านั้น ห้ามใช้ LiteLLM Master Key และห้ามส่ง Screenshot ที่เห็น Key</div>
-      <span style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>Key จะถูกเก็บใน Windows Credential Manager ไม่เขียนลงไฟล์หรือ log</span>
+      <div className="warn-box">
+        <strong>ความปลอดภัย:</strong>{" "}
+        {provider === "gosoft"
+          ? "ใช้ Virtual Key รายบุคคลเท่านั้น ห้ามใช้ LiteLLM Master Key และห้ามส่ง Screenshot ที่เห็น Key"
+          : "ห้ามแชร์ API key หรือส่ง Screenshot ที่เห็น Key"}
+      </div>
+      <span style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>
+        Key จะถูกเก็บใน Windows Credential Manager ไม่เขียนลงไฟล์หรือ log
+      </span>
     </>
   );
 }
 
-export function ModelList({ models, onChange }: { models: ModelConfig[]; onChange: (m: ModelConfig[]) => void }) {
+export function ModelList({
+  models,
+  onChange,
+  editableIds = false,
+}: {
+  models: ModelConfig[];
+  onChange: (m: ModelConfig[]) => void;
+  /** OpenAI-compatible: edit model id/name in place. */
+  editableIds?: boolean;
+}) {
   const [importing, setImporting] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="list-card">
-        {models.map((m) => (
-          <div className="list-row" key={m.id} style={{ padding: "10px 14px" }}>
-            <div className="l">
-              <span className="t mono">{m.name}{m.hidden && <span style={{ fontFamily: "var(--font)", fontSize: 11, color: "var(--err-text)", marginLeft: 8 }}>ซ่อน (ทดสอบไม่ผ่าน)</span>}</span>
-              <span className="d">context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()} · effort {m.supportsReasoningEffort.join("/")}</span>
+        {models.map((m, i) => (
+          <div className="list-row" key={`${m.id}-${i}`} style={{ padding: "10px 14px" }}>
+            <div className="l" style={{ flex: 1, minWidth: 0 }}>
+              {editableIds ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label className="sr-only" htmlFor={`model-id-${i}`}>Model id</label>
+                  <input
+                    id={`model-id-${i}`}
+                    className="input mono"
+                    value={m.id}
+                    onChange={(e) => {
+                      const id = e.target.value.trim();
+                      onChange(models.map((x, j) => (j === i ? { ...x, id, name: id || x.name } : x)));
+                    }}
+                    placeholder="model id (เช่น gpt-4o)"
+                    spellCheck={false}
+                  />
+                  <span className="d">
+                    {m.hidden && <span style={{ color: "var(--err-text)", marginRight: 8 }}>ซ่อน (ทดสอบไม่ผ่าน)</span>}
+                    context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <span className="t mono">{m.name}{m.hidden && <span style={{ fontFamily: "var(--font)", fontSize: 11, color: "var(--err-text)", marginLeft: 8 }}>ซ่อน (ทดสอบไม่ผ่าน)</span>}</span>
+                  <span className="d">context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()} · effort {m.supportsReasoningEffort.join("/")}</span>
+                </>
+              )}
             </div>
-            <Switch checked={m.enabled} label={`เปิดใช้ ${m.name}`} onChange={(v) => onChange(models.map((x) => (x.id === m.id ? { ...x, enabled: v } : x)))} />
+            <Switch checked={m.enabled} label={`เปิดใช้ ${m.name || m.id}`} onChange={(v) => onChange(models.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} />
           </div>
         ))}
       </div>

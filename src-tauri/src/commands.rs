@@ -44,6 +44,8 @@ pub struct AppState {
     pub status: Mutex<GatewayStatus>,
     /// coding mode: in-flight "allow reading this outside file?" prompts, awaiting the user's reply
     pub pending_perms: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    /// docs/chat: in-flight ask_user prompts (question + optional choices)
+    pub pending_prompts: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// coding mode: outside files the user already approved, per chat (canonical paths)
     pub code_allowed: Mutex<HashMap<String, std::collections::HashSet<String>>>,
 }
@@ -71,6 +73,7 @@ impl AppState {
             streams: Mutex::new(HashMap::new()),
             status: Mutex::new(GatewayStatus { state: "unknown".into(), message: None, checked_at: 0 }),
             pending_perms: Mutex::new(HashMap::new()),
+            pending_prompts: Mutex::new(HashMap::new()),
             code_allowed: Mutex::new(HashMap::new()),
         })
     }
@@ -131,6 +134,7 @@ pub fn save_settings(app: AppHandle, state: S<'_>, settings: Settings) -> AppRes
     crate::ingest::ocr::set_enabled(s.ocr_enabled);
     crate::ingest::set_keep_images(s.keep_images);
     crate::ingest::set_load(&s.index_load);
+    crate::mcp_http::ensure_running(s.external_mcp);
     *state.settings.lock() = s.clone();
     let _ = state.chats.lock().purge_older_than(purge);
     if ocr_changed {
@@ -146,19 +150,34 @@ pub fn save_settings(app: AppHandle, state: S<'_>, settings: Settings) -> AppRes
 
 fn gateway_info(state: &AppState) -> GatewayInfo {
     let g = state.gateway.lock().clone();
+    let provider = g.provider_id();
     let (has_key, last4) = secrets::key_status();
     GatewayInfo {
-        group_name: config::GROUP_NAME.into(),
-        display_name: config::GROUP_NAME.into(),
+        provider: provider.clone(),
+        group_name: config::provider_display_name(&provider).into(),
+        display_name: config::provider_display_name(&provider).into(),
         url: g.base(),
-        default_url: config::DEFAULT_GATEWAY_URL.into(),
+        default_url: {
+            let d = config::provider_default_url(&provider);
+            if d.is_empty() {
+                g.base()
+            } else {
+                d.into()
+            }
+        },
         api_type: config::API_TYPE.into(),
         has_key,
         key_last4: last4,
         last_test_at: g.last_test_at,
         last_test_passed: g.last_test_passed,
         last_test_total: g.last_test_total,
+        usage_supported: provider == config::PROVIDER_GOSOFT,
     }
+}
+
+#[tauri::command]
+pub fn list_providers() -> Vec<config::ProviderOption> {
+    config::provider_catalogue()
 }
 
 #[tauri::command]
@@ -166,16 +185,38 @@ pub fn get_gateway(state: S<'_>) -> GatewayInfo {
     gateway_info(&state)
 }
 
+/// Switch AI provider (Gosoft / OpenAI / OpenAI-compatible): set URL + replace default models.
+#[tauri::command]
+pub fn set_provider(state: S<'_>, provider: String, url: Option<String>) -> AppResult<GatewayInfo> {
+    let id = config::normalize_provider_id(&provider);
+    let chosen = url.unwrap_or_else(|| config::provider_default_url(&id).to_string());
+    let new_base = config::validate_gateway_url_for(&id, &chosen)?;
+    {
+        let mut g = state.gateway.lock();
+        g.provider = id.clone();
+        g.url = new_base.clone();
+        g.last_test_at = None;
+        g.last_test_passed = None;
+        g.last_test_total = None;
+        g.save()?;
+        let models = config::default_models_for(&id, &new_base);
+        config::save_models(&models)?;
+        *state.models.lock() = models;
+    }
+    Ok(gateway_info(&state))
+}
+
 #[tauri::command]
 pub fn set_gateway_url(state: S<'_>, url: String) -> AppResult<GatewayInfo> {
-    let new_base = config::validate_gateway_url(&url)?;
+    let provider = state.gateway.lock().provider_id();
+    let new_base = config::validate_gateway_url_for(&provider, &url)?;
     {
         let mut g = state.gateway.lock();
         let old = g.base();
         g.url = new_base.clone();
         g.save()?;
         let mut m = state.models.lock();
-        config::rebase_models(&mut m, &old, &new_base);
+        config::rebase_models(&mut m, &provider, &old, &new_base);
         config::save_models(&m)?;
     }
     Ok(gateway_info(&state))
@@ -183,14 +224,90 @@ pub fn set_gateway_url(state: S<'_>, url: String) -> AppResult<GatewayInfo> {
 
 #[tauri::command]
 pub fn reset_gateway_url(state: S<'_>) -> AppResult<GatewayInfo> {
-    set_gateway_url(state, config::DEFAULT_GATEWAY_URL.into())
+    let provider = state.gateway.lock().provider_id();
+    let url = config::provider_default_url(&provider);
+    if url.is_empty() {
+        return Err(AppError::new(
+            "invalid_url",
+            "OpenAI-compatible ต้องใส่ URL เอง — ไม่มีค่าตามคู่มือ",
+        ));
+    }
+    set_gateway_url(state, url.into())
 }
 
 #[tauri::command]
-pub fn save_api_key(state: S<'_>, key: String) -> AppResult<GatewayInfo> {
+pub async fn save_api_key(state: S<'_>, key: String) -> AppResult<GatewayInfo> {
     secrets::set_key(&key)?;
     drop(key);
+    let _ = refresh_models_from_gateway(&state).await;
     Ok(gateway_info(&state))
+}
+
+/// Start Claude plan OAuth only (listener up). Does not open the browser — use
+/// [`sign_in_claude_plan`] for the full flow, or [`open_url`] after this if needed.
+#[tauri::command]
+pub fn begin_claude_sign_in() -> AppResult<String> {
+    crate::claude_sign_in::begin().map_err(|m| AppError::new("claude_sign_in", m))
+}
+
+/// Wait for the browser redirect, store the plan token, return gateway info.
+#[tauri::command]
+pub async fn finish_claude_sign_in(state: S<'_>) -> AppResult<GatewayInfo> {
+    let token = tauri::async_runtime::spawn_blocking(crate::claude_sign_in::finish)
+        .await
+        .map_err(|e| AppError::new("claude_sign_in", e.to_string()))?
+        .map_err(|m| AppError::new("claude_sign_in", m))?;
+    secrets::set_key(&token)?;
+    drop(token);
+    let _ = refresh_models_from_gateway(&state).await;
+    Ok(gateway_info(&state))
+}
+
+/// Full Claude plan sign-in: listen first, then open the system browser (avoids race / webview hijack).
+#[tauri::command]
+pub async fn sign_in_claude_plan(state: S<'_>) -> AppResult<GatewayInfo> {
+    let url = crate::claude_sign_in::begin().map_err(|m| AppError::new("claude_sign_in", m))?;
+    // Accept loop must be running before Claude redirects (fast if already signed in).
+    let wait = tauri::async_runtime::spawn_blocking(crate::claude_sign_in::finish);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    if let Err(e) = open_browser(&url) {
+        crate::claude_sign_in::cancel();
+        let _ = wait.await;
+        return Err(e);
+    }
+    let token = wait
+        .await
+        .map_err(|e| AppError::new("claude_sign_in", e.to_string()))?
+        .map_err(|m| AppError::new("claude_sign_in", m))?;
+    secrets::set_key(&token)?;
+    drop(token);
+    let _ = refresh_models_from_gateway(&state).await;
+    Ok(gateway_info(&state))
+}
+
+/// Replace the model list with whatever the connected provider advertises on `/v1/models`.
+async fn refresh_models_from_gateway(state: &AppState) -> AppResult<Vec<ModelConfig>> {
+    let (provider, base) = {
+        let g = state.gateway.lock();
+        (g.provider_id(), g.base())
+    };
+    let key = secrets::require_key()?;
+    let ids = llm::list_models(&base, &key).await?;
+    if ids.is_empty() {
+        return Err(AppError::new("models", "provider ไม่ส่งรายชื่อโมเดลมา"));
+    }
+    let models = config::models_from_provider_ids(&provider, &base, &ids);
+    if models.is_empty() {
+        return Err(AppError::new("models", "ไม่พบโมเดลแชทจาก provider นี้"));
+    }
+    config::save_models(&models)?;
+    *state.models.lock() = models.clone();
+    Ok(models)
+}
+
+#[tauri::command]
+pub fn cancel_claude_sign_in() {
+    crate::claude_sign_in::cancel();
 }
 
 #[tauri::command]
@@ -198,7 +315,7 @@ pub fn remove_provider(state: S<'_>) -> AppResult<()> {
     secrets::delete_key()?;
     let g = GatewayConfig::default();
     g.save()?;
-    let models = config::default_models(&g.base());
+    let models = config::default_models_for(&g.provider_id(), &g.base());
     config::save_models(&models)?;
     *state.gateway.lock() = g;
     *state.models.lock() = models;
@@ -241,12 +358,15 @@ pub async fn check_gateway(app: AppHandle) -> AppResult<GatewayStatus> {
 /// `Ok(None)` means this gateway does not expose it — the UI shows a "not available" note.
 #[tauri::command]
 pub async fn gateway_key_usage(app: AppHandle) -> AppResult<Option<llm::KeyUsage>> {
-    let base = app.state::<AppState>().gateway.lock().base();
+    let g = app.state::<AppState>().gateway.lock().clone();
+    if g.provider_id() != config::PROVIDER_GOSOFT {
+        return Ok(None);
+    }
     let key = match secrets::get_key()? {
         Some(k) => k,
         None => return Err(AppError::no_key()),
     };
-    llm::key_info(&base, &key).await
+    llm::key_info(&g.base(), &key).await
 }
 
 /// Per-day spend/tokens/requests + per-model breakdown over a date range (LiteLLM /user/daily/activity).
@@ -254,12 +374,15 @@ pub async fn gateway_key_usage(app: AppHandle) -> AppResult<Option<llm::KeyUsage
 /// `Ok(None)` means the gateway does not expose the endpoint for this key.
 #[tauri::command]
 pub async fn gateway_key_activity(app: AppHandle, start_date: String, end_date: String) -> AppResult<Option<llm::KeyActivity>> {
-    let base = app.state::<AppState>().gateway.lock().base();
+    let g = app.state::<AppState>().gateway.lock().clone();
+    if g.provider_id() != config::PROVIDER_GOSOFT {
+        return Ok(None);
+    }
     let key = match secrets::get_key()? {
         Some(k) => k,
         None => return Err(AppError::no_key()),
     };
-    llm::key_activity(&base, &key, &start_date, &end_date).await
+    llm::key_activity(&g.base(), &key, &start_date, &end_date).await
 }
 
 #[tauri::command]
@@ -290,9 +413,21 @@ pub fn save_models(state: S<'_>, models: Vec<ModelConfig>) -> AppResult<Vec<Mode
 }
 
 #[tauri::command]
-pub fn reset_models(state: S<'_>) -> AppResult<Vec<ModelConfig>> {
-    let m = config::default_models(&state.gateway.lock().base());
-    save_models(state, m)
+pub async fn reset_models(state: S<'_>) -> AppResult<Vec<ModelConfig>> {
+    match refresh_models_from_gateway(&state).await {
+        Ok(m) => Ok(m),
+        Err(_) => {
+            let g = state.gateway.lock().clone();
+            let m = config::default_models_for(&g.provider_id(), &g.base());
+            save_models(state, m)
+        }
+    }
+}
+
+/// Pull the live model catalogue from the connected provider (after key / Claude plan login).
+#[tauri::command]
+pub async fn refresh_provider_models(state: S<'_>) -> AppResult<Vec<ModelConfig>> {
+    refresh_models_from_gateway(&state).await
 }
 
 #[tauri::command]
@@ -305,14 +440,16 @@ pub fn import_vscode_models(state: S<'_>, path: String) -> AppResult<Vec<ModelCo
 #[tauri::command]
 pub async fn test_models(app: AppHandle, models: Option<Vec<String>>) -> AppResult<Vec<TestResult>> {
     let key = secrets::require_key()?;
-    let list: Vec<ModelConfig> = {
+    let (provider, list): (String, Vec<ModelConfig>) = {
         let state = app.state::<AppState>();
+        let provider = state.gateway.lock().provider_id();
         let all = state.models.lock().clone();
-        all.into_iter().filter(|m| m.enabled && models.as_ref().map_or(true, |only| only.contains(&m.id))).collect()
+        let list = all.into_iter().filter(|m| m.enabled && models.as_ref().map_or(true, |only| only.contains(&m.id))).collect();
+        (provider, list)
     };
     let mut results = Vec::new();
     for m in &list {
-        let r = gateway_test::test_model(m, &key).await;
+        let r = gateway_test::test_model_for(&provider, m, &key).await;
         let _ = app.emit("gateway-test-result", r.clone());
         let stop = r.unreachable; // VPN down: no point trying the rest
         results.push(r);
@@ -753,6 +890,16 @@ struct CodePermissionRequest {
     path: String,
 }
 
+/// Docs/chat mid-turn ask_user — UI shows `question` and optional `choices`; reply via `resolve_user_prompt`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UserPromptRequest {
+    request_id: String,
+    chat_id: String,
+    question: String,
+    choices: Vec<String>,
+}
+
 #[tauri::command]
 pub async fn ask(app: AppHandle, state: S<'_>, req: AskRequest) -> AppResult<AskStarted> {
     let typed = req.question.trim().to_string();
@@ -1073,7 +1220,9 @@ impl AskJob {
                 self.answer(messages, sources, started).await;
                 return;
             }
-            let messages = build_chat_prompt(&self.history, self.summary.as_deref(), attached.as_deref(), self.now.as_deref(), &self.question);
+            let clarifications = self.gather_clarifications(&[]).await;
+            let mut messages = build_chat_prompt(&self.history, self.summary.as_deref(), attached.as_deref(), self.now.as_deref(), &self.question);
+            crate::clarify::apply_to_prompt(&mut messages, &clarifications);
             self.answer(messages, Vec::new(), started).await;
             return;
         }
@@ -1096,7 +1245,20 @@ impl AskJob {
             }
         }
 
-        let sources = match retrieve(&self.app, &svc, self.all, &queries, &carried).await {
+        // A clone of the handle (not `&self.app`) owns the borrow for the `State` guard, so the
+        // later `&mut self` call to `answer` doesn't conflict with it. Behavior is unchanged: the
+        // `embed-fallback` notices still go out as the same event.
+        let app = self.app.clone();
+        let st = app.state::<AppState>();
+        let cx = Catalog {
+            embedder: st.embedder.clone(),
+            reranker: st.reranker.clone(),
+            stores: &st.stores,
+            settings: st.settings.lock().clone(),
+            services: st.services.lock().list(),
+        };
+        let notify = |m: String| { let _ = app.emit("embed-fallback", m); };
+        let sources = match retrieve(&cx, &notify, &svc, self.all, &queries, &carried).await {
             Ok(s) => s,
             Err(e) => {
                 self.fail(e, &[], elapsed());
@@ -1107,7 +1269,16 @@ impl AskJob {
 
         self.emit("chat-sources", Sources { sources: sources.clone(), search_query: self.search_query.clone() });
 
-        let messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
+        let clarifications = self.gather_clarifications(&sources).await;
+        // Bounded gather only after clarify — never while waiting on the user.
+        let mut sources = sources;
+        let gather_steps = self.gather_more_docs(&svc, &mut sources).await;
+        if !gather_steps.is_empty() {
+            self.steps.extend(gather_steps);
+            self.emit("chat-sources", Sources { sources: sources.clone(), search_query: self.search_query.clone() });
+        }
+        let mut messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
+        crate::clarify::apply_to_prompt(&mut messages, &clarifications);
         self.answer(messages, sources, started).await;
     }
 
@@ -1186,8 +1357,8 @@ impl AskJob {
 }
 
 /// Embed the question locally and search the service's index (or all services).
-fn has_local_index(state: &AppState, targets: &[Service]) -> bool {
-    targets.iter().any(|s| state.stores.get(&s.id).ok().and_then(|st| st.lock().stats().ok()).is_some_and(|(_, chunks, ..)| chunks > 0))
+fn has_local_index(stores: &Stores, targets: &[Service]) -> bool {
+    targets.iter().any(|s| stores.get(&s.id).ok().and_then(|st| st.lock().stats().ok()).is_some_and(|(_, chunks, ..)| chunks > 0))
 }
 
 /// A whole knowledge note is trimmed to this many characters before it goes to the model.
@@ -1288,24 +1459,35 @@ pub fn save_pasted_image(bytes: Vec<u8>, ext: String) -> AppResult<String> {
 
 /// `queries[0]` is the main query (reranks and labels); later ones only add candidates.
 /// `carried`: passages cited by the previous answer, re-ranked along with the new ones.
-async fn retrieve(app: &AppHandle, svc: &Service, all: bool, queries: &[String], carried: &[SourceRef]) -> AppResult<Vec<SourceRef>> {
+/// What retrieval needs, decoupled from `AppHandle`/`AppState` so the `docask-cli` tool can run
+/// the exact same search headlessly. The GUI builds one from its `AppState` (holding a real
+/// `&Stores`); the CLI builds one with a read-only `Stores`. `settings`/`services` are snapshots
+/// taken once per question — they don't change mid-question.
+pub(crate) struct Catalog<'a> {
+    pub embedder: Arc<Embedder>,
+    pub reranker: Arc<crate::rerank::Reranker>,
+    pub stores: &'a Stores,
+    pub settings: Settings,
+    pub services: Vec<Service>,
+}
+
+pub(crate) async fn retrieve(cx: &Catalog<'_>, notify: &(dyn Fn(String) + Sync), svc: &Service, all: bool, queries: &[String], carried: &[SourceRef]) -> AppResult<Vec<SourceRef>> {
     let question = queries.first().map(String::as_str).unwrap_or_default();
-    let state = app.state::<AppState>();
-    let src = state.embedding_source()?;
-    let mut threshold = state.settings.lock().threshold;
+    let src = Source::parse(&cx.settings.embedding_model)?;
+    let mut threshold = cx.settings.threshold;
     if src.is_remote() {
         // other models spread cosine scores lower than e5 (OpenAI: unrelated ≈ 0.1, related
         // ≈ 0.3–0.5) — keep the cut-off from hiding good passages; top-k still limits
         threshold = threshold.min(0.15);
     }
-    let targets: Vec<Service> = if all { state.services.lock().list() } else { vec![svc.clone()] };
+    let targets: Vec<Service> = if all { cx.services.clone() } else { vec![svc.clone()] };
     let k = svc.top_k as usize;
     // the server's reranker (bge-reranker-v2-m3) when embeddings come from the server, else this PC's
-    let rerank_on = state.settings.lock().rerank;
+    let rerank_on = cx.settings.rerank;
     let server_rerank = rerank_on && matches!(src, Source::Server(_)) && crate::embed_server::rerank_available();
     let local_rerank = rerank_on && crate::rerank::Reranker::status().ready;
     let rerank = server_rerank || local_rerank;
-    let hybrid = state.settings.lock().hybrid;
+    let hybrid = cx.settings.hybrid;
     let want = if rerank { crate::rerank::candidates(k) } else { k };
     let mut hits: Vec<(Service, crate::store::Hit)> = Vec::new();
 
@@ -1315,8 +1497,8 @@ async fn retrieve(app: &AppHandle, svc: &Service, all: bool, queries: &[String],
     if !remote.is_empty() {
         match crate::team::search(&remote, queries, want, threshold, hybrid).await {
             Ok(h) => hits = h,
-            Err(e) if crate::embed_server::is_down(&e) && has_local_index(&state, &remote) => {
-                let _ = app.emit("embed-fallback", "ฐานข้อมูลของทีมติดต่อไม่ได้ — ค้นจาก index ในเครื่องนี้แทน".to_string());
+            Err(e) if crate::embed_server::is_down(&e) && has_local_index(cx.stores, &remote) => {
+                notify("ฐานข้อมูลของทีมติดต่อไม่ได้ — ค้นจาก index ในเครื่องนี้แทน".to_string());
                 local_targets.extend(remote);
             }
             Err(e) => return Err(e),
@@ -1326,15 +1508,15 @@ async fn retrieve(app: &AppHandle, svc: &Service, all: bool, queries: &[String],
     let mut vectors = Vec::with_capacity(queries.len());
     if local {
         for q in queries {
-            let (qv, notice) = state.embedder.clone().embed_query_from(src.clone(), q.clone()).await?;
+            let (qv, notice) = cx.embedder.clone().embed_query_from(src.clone(), q.clone()).await?;
             if let Some(n) = notice {
-                let _ = app.emit("embed-fallback", n);
+                notify(n);
             }
             vectors.push((q, qv));
         }
     }
     for s in local_targets.iter() {
-        let store = state.stores.get(&s.id)?;
+        let store = cx.stores.get(&s.id)?;
         for (q, qv) in &vectors {
             let found = if hybrid {
                 store.lock().hybrid_search(qv, q, want, threshold)?
@@ -1386,7 +1568,7 @@ async fn retrieve(app: &AppHandle, svc: &Service, all: bool, queries: &[String],
             }
         }
         if scored.is_none() && local_rerank {
-            let reranker = state.reranker.clone();
+            let reranker = cx.reranker.clone();
             let q = question.to_string();
             match tauri::async_runtime::spawn_blocking(move || reranker.score(&q, &texts)).await {
                 Ok(Ok(s)) => scored = Some(s),
@@ -1461,7 +1643,7 @@ async fn retrieve(app: &AppHandle, svc: &Service, all: bool, queries: &[String],
             continue;
         }
         let ords = [h.ord - 1, h.ord + 1];
-        let mut got = state.stores.get(&s.id).ok().and_then(|st| st.lock().chunk_texts_at(&h.doc_path, &ords).ok()).unwrap_or_default();
+        let mut got = cx.stores.get(&s.id).ok().and_then(|st| st.lock().chunk_texts_at(&h.doc_path, &ords).ok()).unwrap_or_default();
         if got.is_empty() && s.shared {
             got = crate::team::neighbours(&s.id, &h.doc_path, &ords).await.unwrap_or_default();
         }
@@ -1596,6 +1778,183 @@ impl crate::coding::CodeBackend for CodeAgent<'_> {
             "chat-plan",
             ChatEvent { request_id: self.request_id.to_string(), chat_id: self.chat_id.to_string(), data: CodePlanEvent { plan: steps.to_vec() } },
         );
+    }
+}
+
+impl AskJob {
+    /// Bounded `search_more` rounds after first retrieval (and after ask_user). Empty if not needed.
+    async fn gather_more_docs(&self, svc: &Service, sources: &mut Vec<SourceRef>) -> Vec<crate::agent::Step> {
+        if !self.model.tool_calling || self.token.is_cancelled() {
+            return Vec::new();
+        }
+        let wall = tokio::time::Instant::now();
+        let mut steps = Vec::new();
+        let mut messages = crate::docs_gather::start_messages(&self.question, sources);
+        let tools = crate::docs_gather::tools_schema();
+        let effort = (self.model.reasoning_effort_format == "chat-completions"
+            && self.model.supports_reasoning_effort.iter().any(|e| e == &self.effort))
+            .then_some(self.effort.as_str());
+        let app = self.app.clone();
+        let st = app.state::<AppState>();
+        let settings = st.settings.lock().clone();
+        let services = st.services.lock().list();
+        let cx = Catalog {
+            embedder: st.embedder.clone(),
+            reranker: st.reranker.clone(),
+            stores: &st.stores,
+            settings,
+            services,
+        };
+        let notify = |_: String| {};
+        for _ in 0..crate::docs_gather::MAX_ROUNDS {
+            if self.token.is_cancelled() || wall.elapsed() > crate::docs_gather::WALL {
+                break;
+            }
+            let reply = match llm::complete_tools(
+                &self.model.url,
+                &self.key,
+                &self.model.id,
+                effort,
+                self.model.max_output_tokens.min(1500),
+                &messages,
+                &tools,
+                crate::docs_gather::PER_CALL,
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => break,
+            };
+            if reply.tool_calls.is_empty() {
+                break;
+            }
+            let mut searched = false;
+            for tc in reply.tool_calls {
+                if tc.name != "search_more" {
+                    continue;
+                }
+                let (queries, reason) = crate::docs_gather::parse_search_more(&tc.arguments);
+                if queries.is_empty() {
+                    continue;
+                }
+                searched = true;
+                let more = match retrieve(&cx, &notify, svc, self.all, &queries, &[]).await {
+                    Ok(s) => s,
+                    Err(_) => Vec::new(),
+                };
+                let added = crate::docs_gather::merge_sources(sources, more);
+                let step = crate::docs_gather::step_for(&queries, added);
+                self.emit("chat-step", StepEvent { step: step.clone() });
+                steps.push(step);
+                let id = if tc.id.is_empty() {
+                    format!("gather-{}", uuid::Uuid::new_v4())
+                } else {
+                    tc.id
+                };
+                crate::docs_gather::append_round(&mut messages, &id, &queries, &reason, added);
+            }
+            if !searched {
+                break;
+            }
+        }
+        steps
+    }
+
+    /// Up to a few ask_user rounds when the model supports tool-calling; empty if not needed / cancelled.
+    async fn gather_clarifications(&self, sources: &[SourceRef]) -> Vec<(String, String)> {
+        if !self.model.tool_calling || self.token.is_cancelled() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut messages = crate::clarify::start_messages(&self.question, sources);
+        let tools = crate::clarify::tools_schema();
+        let effort = (self.model.reasoning_effort_format == "chat-completions"
+            && self.model.supports_reasoning_effort.iter().any(|e| e == &self.effort))
+            .then_some(self.effort.as_str());
+        for _ in 0..crate::clarify::MAX_ROUNDS {
+            if self.token.is_cancelled() {
+                break;
+            }
+            let reply = match llm::complete_tools(
+                &self.model.url,
+                &self.key,
+                &self.model.id,
+                effort,
+                self.model.max_output_tokens.min(1500),
+                &messages,
+                &tools,
+                crate::clarify::PER_CALL,
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => break,
+            };
+            if reply.tool_calls.is_empty() {
+                break;
+            }
+            let mut asked = false;
+            for tc in reply.tool_calls {
+                if tc.name != "ask_user" {
+                    continue;
+                }
+                let (q, choices) = crate::clarify::parse_ask(&tc.arguments);
+                if q.is_empty() {
+                    continue;
+                }
+                asked = true;
+                self.emit(
+                    "chat-step",
+                    StepEvent {
+                        step: crate::agent::Step {
+                            kind: "askuser".into(),
+                            detail: q.clone(),
+                            found: choices.len(),
+                        },
+                    },
+                );
+                let answer = self.prompt_user(&q, &choices).await;
+                let answer = if answer.trim().is_empty() {
+                    "(ผู้ใช้ข้าม)".to_string()
+                } else {
+                    answer
+                };
+                out.push((q.clone(), answer.clone()));
+                let id = if tc.id.is_empty() {
+                    format!("ask-{}", uuid::Uuid::new_v4())
+                } else {
+                    tc.id
+                };
+                crate::clarify::append_round(&mut messages, &id, &q, &choices, &answer);
+            }
+            if !asked {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Show ask_user in the UI; returns the chosen label / typed text, or "" on skip/cancel/timeout.
+    async fn prompt_user(&self, question: &str, choices: &[String]) -> String {
+        let request_id = format!("ask-{}", uuid::Uuid::new_v4());
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        self.app.state::<AppState>().pending_prompts.lock().insert(request_id.clone(), tx);
+        let _ = self.app.emit(
+            "user-prompt-request",
+            UserPromptRequest {
+                request_id: request_id.clone(),
+                chat_id: self.chat_id.to_string(),
+                question: question.to_string(),
+                choices: choices.to_vec(),
+            },
+        );
+        let answer = tokio::select! {
+            r = rx => r.unwrap_or_default(),
+            _ = self.token.cancelled() => String::new(),
+            _ = tokio::time::sleep(Duration::from_secs(180)) => String::new(),
+        };
+        self.app.state::<AppState>().pending_prompts.lock().remove(&request_id);
+        answer
     }
 }
 
@@ -1855,20 +2214,59 @@ pub async fn open_source_file(app: AppHandle, path: String, service_id: Option<S
     r.map(|_| ()).map_err(|e| AppError::new("open", format!("เปิดไฟล์ไม่ได้: {e}")))
 }
 
-/// Open a web source (from "ค้นเว็บ") in the system default browser. http/https only.
-#[tauri::command]
-pub fn open_url(url: String) -> AppResult<()> {
-    let u = url::Url::parse(&url).map_err(|_| AppError::new("invalid", "ลิงก์ไม่ถูกต้อง"))?;
+/// Open http(s) in the system default browser.
+///
+/// On Windows, never pass an OAuth URL through bare `cmd /C start …&…` — `&` splits commands and
+/// often opens Explorer instead. Prefer `rundll32 url.dll,FileProtocolHandler`.
+pub fn open_browser(url: &str) -> AppResult<()> {
+    let u = url::Url::parse(url).map_err(|_| AppError::new("invalid", "ลิงก์ไม่ถูกต้อง"))?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err(AppError::new("invalid", "เปิดได้เฉพาะลิงก์ http/https"));
     }
+    let href = u.as_str();
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(u.as_str()).spawn();
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let opened = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", href])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        if opened.is_ok() {
+            return Ok(());
+        }
+        // Fallback: one /C string with the URL quoted so `&` stays inside the link.
+        let safe = href.replace('"', "");
+        let cmdline = format!("start \"\" \"{safe}\"");
+        std::process::Command::new("cmd")
+            .args(["/C", &cmdline])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| AppError::new("open", format!("เปิดลิงก์ไม่ได้: {e}")))
+    }
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(u.as_str()).spawn();
+    {
+        std::process::Command::new("open")
+            .arg(href)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| AppError::new("open", format!("เปิดลิงก์ไม่ได้: {e}")))
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(u.as_str()).spawn();
-    r.map(|_| ()).map_err(|e| AppError::new("open", format!("เปิดลิงก์ไม่ได้: {e}")))
+    {
+        std::process::Command::new("xdg-open")
+            .arg(href)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| AppError::new("open", format!("เปิดลิงก์ไม่ได้: {e}")))
+    }
+}
+
+/// Open a web source (from "ค้นเว็บ") in the system default browser. http/https only.
+#[tauri::command]
+pub fn open_url(url: String) -> AppResult<()> {
+    open_browser(&url)
 }
 
 /// Open the "เขียนโค้ด" project folder in the OS file manager. `path` is the chat's chosen project
@@ -1950,6 +2348,15 @@ pub fn export_answer(content: String, format: String, dest: String) -> AppResult
 pub fn resolve_code_permission(state: S<'_>, request_id: String, allow: bool) -> AppResult<()> {
     if let Some(tx) = state.pending_perms.lock().remove(&request_id) {
         let _ = tx.send(allow);
+    }
+    Ok(())
+}
+
+/// The user's reply to an ask_user prompt (choice label or free text). Empty string = skipped.
+#[tauri::command]
+pub fn resolve_user_prompt(state: S<'_>, request_id: String, answer: String) -> AppResult<()> {
+    if let Some(tx) = state.pending_prompts.lock().remove(&request_id) {
+        let _ = tx.send(answer);
     }
     Ok(())
 }

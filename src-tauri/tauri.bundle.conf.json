@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "_comment": "Bundle-only overlay, merged via `tauri build --config tauri.bundle.conf.json` in the release workflow. It ships docask-cli.exe next to DocAsk.exe. It is kept OUT of the main tauri.conf.json because tauri-build validates bundle.resources during the build script of every `cargo build`/`cargo test`, and target/release/docask-cli.exe only exists after a release build — listing it in the base config would break plain cargo commands. The release workflow builds the CLI first (so the file exists), then bundles with this overlay.",
+  "bundle": {
+    "resources": {
+      "resources/ocr/": "resources/ocr/",
+      "resources/pdfium/": "resources/pdfium/",
+      "target/release/docask-cli.exe": "./"
+    }
+  }
+}

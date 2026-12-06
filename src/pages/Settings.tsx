@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, FolderOpen, Download } from "lucide-react";
 import { api } from "../lib/api";
-import type { UpdateInfo, AppInfo, DownloadProgress, EmbeddingModelId, EmbeddingStatus, EmbedServerInfo, EmbedServerTest, GatewayInfo, KeyUsage, KeyActivity, ModelConfig, RerankStatus, ThemeMode, FontChoice, TextSize } from "../lib/types";
+import type { UpdateInfo, AppInfo, DownloadProgress, EmbeddingModelId, EmbeddingStatus, EmbedServerInfo, EmbedServerTest, GatewayInfo, KeyUsage, KeyActivity, ModelConfig, ProviderId, ProviderOption, RerankStatus, ThemeMode, FontChoice, TextSize } from "../lib/types";
 import { th } from "../i18n/th";
 import { formatBytes, useApp, type SettingsSection } from "../state";
 import { ApiKeyField, keyFormatError, ModelList, SecurityNotes, TestTable, useModelTest } from "../components/GatewayForms";
+import { ProviderPicker } from "../components/ProviderPicker";
+import { ClaudePlanSignIn } from "../components/ClaudePlanSignIn";
 import { TroubleshootTable } from "../components/TroubleshootTable";
 import { ProgressBar } from "../components/ProgressBar";
 import { StatusPill } from "../components/StatusPill";
@@ -12,13 +14,14 @@ import { ConfirmDialog, ErrorState, Modal, Skeleton, Switch } from "../component
 import { UpdateDialog } from "../components/UpdateDialog";
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
-  { id: "gateway", label: "Gateway และ Key" },
+  { id: "gateway", label: "AI Provider" },
   { id: "usage", label: "การใช้งาน" },
   { id: "models", label: "โมเดล" },
   { id: "embedding", label: "Embedding และ Index" },
   { id: "search", label: "การค้นหา" },
   { id: "history", label: "ประวัติแชต" },
   { id: "code", label: "เขียนโค้ด" },
+  { id: "external", label: "โปรแกรมอื่น" },
   { id: "theme", label: "ธีม" },
   { id: "startup", label: "เปิดโปรแกรม" },
   { id: "trouble", label: "วิธีแก้ปัญหา" },
@@ -28,7 +31,15 @@ const SECTIONS: { id: SettingsSection; label: string }[] = [
 export default function SettingsPage({ section = "gateway" }: { section?: SettingsSection }) {
   const { go } = useApp();
   const [cur, setCur] = useState<SettingsSection>(section);
+  const [usageNav, setUsageNav] = useState(true);
   useEffect(() => setCur(section), [section]);
+  useEffect(() => {
+    api.getGateway().then((g) => {
+      setUsageNav(g.usageSupported);
+      if (!g.usageSupported && section === "usage") setCur("gateway");
+    }).catch(() => setUsageNav(false));
+  }, [section]);
+  const nav = SECTIONS.filter((s) => s.id !== "usage" || usageNav);
   return (
     <main className="page" aria-label={th.settings}>
       <div className="page-inner" style={{ maxWidth: 980 }}>
@@ -38,7 +49,7 @@ export default function SettingsPage({ section = "gateway" }: { section?: Settin
         </div>
         <div className="settings-layout">
           <nav className="settings-nav" aria-label="หมวดการตั้งค่า">
-            {SECTIONS.map((s) => (
+            {nav.map((s) => (
               <button key={s.id} aria-current={cur === s.id ? "page" : undefined} onClick={() => setCur(s.id)}>{s.label}</button>
             ))}
           </nav>
@@ -50,6 +61,7 @@ export default function SettingsPage({ section = "gateway" }: { section?: Settin
             {cur === "search" && <SearchSection />}
             {cur === "history" && <HistorySection />}
             {cur === "code" && <CodeSection />}
+            {cur === "external" && <ExternalSection />}
             {cur === "theme" && <section><h2>ธีม</h2><div className="list-card"><ThemeRow /><FontRow /><TextSizeRow /></div></section>}
             {cur === "startup" && <section><h2>เปิดโปรแกรม</h2><div className="list-card"><StartupRows /></div></section>}
             {cur === "trouble" && <section><h2>ตรวจสอบและแก้ปัญหา</h2><TroubleshootTable /></section>}
@@ -152,6 +164,7 @@ function GatewaySection() {
   const [gw, setGw] = useState<GatewayInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateKey, setUpdateKey] = useState(false);
+  const [changeProvider, setChangeProvider] = useState(false);
   const [editUrl, setEditUrl] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -159,14 +172,25 @@ function GatewaySection() {
   useEffect(() => { load(); }, []);
   const visible = app.models.filter((m) => m.enabled && !m.hidden).length;
   const total = app.models.filter((m) => m.enabled).length;
+  const urlEditable = gw?.provider === "openai-compatible" || gw?.provider === "cloudflare";
 
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!gw) return <section><Skeleton h={260} style={{ borderRadius: 14 }} /></section>;
 
   return (
     <section>
-      <h2>{gw.displayName}</h2>
+      <h2>AI Provider</h2>
+      <p className="muted" style={{ marginTop: -4, marginBottom: 14, lineHeight: 1.6 }}>
+        รายการเดียวกับ BotAsk (+ Gosoft) · ใช้ API key / endpoint — ไม่มี ChatGPT/Claude plan หรือ Cloudflare OAuth · Key เก็บใน Windows Credential Manager
+      </p>
       <div className="list-card">
+        <div className="list-row">
+          <div className="l">
+            <span className="t">Provider ที่ใช้อยู่</span>
+            <span className="d">{gw.displayName} · Chat Completions</span>
+          </div>
+          <button className="btn btn-primary" onClick={() => setChangeProvider(true)}>ตั้งค่า Provider</button>
+        </div>
         <div className="list-row">
           <div className="l">
             <span className="t">Gateway URL</span>
@@ -179,28 +203,30 @@ function GatewaySection() {
               }}>
                 <label className="sr-only" htmlFor="set-url">Gateway URL</label>
                 <input id="set-url" className="input mono" value={editUrl} onChange={(e) => setEditUrl(e.target.value)} style={{ flex: "1 1 260px" }} />
-                <button type="button" className="btn" onClick={() => setEditUrl(gw.defaultUrl)}>คืนค่าตามคู่มือ</button>
+                {gw.provider !== "openai-compatible" && (
+                  <button type="button" className="btn" onClick={() => setEditUrl(gw.defaultUrl)}>คืนค่าตามคู่มือ</button>
+                )}
                 <button type="submit" className="btn btn-primary">{th.save}</button>
               </form>
             )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <StatusPill status={app.gateway} okText={`เชื่อมต่อได้ · ${visible}/${total} โมเดล`} />
-            {editUrl === null && <button className="btn" onClick={() => setEditUrl(gw.url)}>แก้ไข</button>}
+            {editUrl === null && urlEditable && <button className="btn" onClick={() => setEditUrl(gw.url)}>แก้ไข</button>}
           </div>
         </div>
         <div className="list-row">
           <div className="l">
             <span className="t">API Key</span>
-            <span className="d mono">{gw.hasKey ? `sk-•••••••••••• ${gw.keyLast4 ?? ""} · Windows Credential Manager` : "ยังไม่ได้ใส่ Key"}</span>
+            <span className="d mono">{gw.hasKey ? `•••••••••••• ${gw.keyLast4 ?? ""} · Windows Credential Manager` : "ยังไม่ได้ใส่ Key"}</span>
           </div>
-          <button className="btn btn-primary" onClick={() => setUpdateKey(true)}>Update API Key</button>
+          <button className="btn" onClick={() => setUpdateKey(true)}>Update API Key</button>
         </div>
         <div className="list-row">
           <div className="l">
             <span className="t">ทดสอบการเชื่อมต่อ</span>
             <span className="d">
-              {gw.lastTestAt ? `ทดสอบล่าสุด ${new Date(gw.lastTestAt).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} · ผ่าน ${gw.lastTestPassed} จาก ${gw.lastTestTotal}` : "ยังไม่เคยทดสอบ"}
+              {gw.lastTestAt ? `ทดสอบล่าสุด ${new Date(gw.lastTestAt).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} · ผ่าน ${gw.lastTestPassed} จาก ${gw.lastTestTotal}` : "ยังไม่เคยทดสอบ — กดทดสอบหลังเปลี่ยน Provider หรือ Key"}
             </span>
           </div>
           <button className="btn" onClick={() => setTesting(true)}>ทดสอบ</button>
@@ -212,6 +238,19 @@ function GatewaySection() {
         </div>
       </div>
 
+      {changeProvider && (
+        <ChangeProviderDialog
+          current={gw}
+          onClose={() => { setChangeProvider(false); load(); }}
+          onDone={async (next) => {
+            setGw(next);
+            setChangeProvider(false);
+            await app.refreshModels();
+            app.recheckGateway();
+            app.toast(`ใช้ ${next.displayName} แล้ว`);
+          }}
+        />
+      )}
       {updateKey && <UpdateKeyDialog info={gw} onClose={() => { setUpdateKey(false); load(); app.refreshModels(); }} />}
       {testing && <TestDialog onClose={() => { setTesting(false); load(); app.refreshModels(); app.recheckGateway(); }} />}
       {removing && (
@@ -229,6 +268,238 @@ function GatewaySection() {
         />
       )}
     </section>
+  );
+}
+
+/** Setup-like wizard: pick provider → API key → test models. */
+function ChangeProviderDialog({
+  current,
+  onClose,
+  onDone,
+}: {
+  current: GatewayInfo;
+  onClose: () => void;
+  onDone: (g: GatewayInfo) => void | Promise<void>;
+}) {
+  const app = useApp();
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [provider, setProvider] = useState<ProviderId>(current.provider);
+  const [url, setUrl] = useState(current.url);
+  const [key, setKey] = useState("");
+  const [gw, setGw] = useState<GatewayInfo>(current);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const test = useModelTest();
+  const selected = providers.find((p) => p.id === provider);
+  const titles = ["เลือก Provider", "ใส่ API Key", "ทดสอบการเชื่อมต่อ"] as const;
+
+  useEffect(() => {
+    api.listProviders().then(setProviders).catch((e) => setError(e.message));
+  }, []);
+
+  useEffect(() => {
+    const p = providers.find((x) => x.id === provider);
+    if (!p) return;
+    if (p.urlLocked) setUrl(p.defaultUrl);
+    else if (!url || url === current.url || providers.some((x) => x.urlLocked && x.defaultUrl === url)) {
+      setUrl(p.defaultUrl === "https://" ? "https://" : p.defaultUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider, providers]);
+
+  useEffect(() => {
+    if (step === 3 && !test.running && Object.keys(test.results).length === 0) test.run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  const applyProvider = async () => {
+    const p = providers.find((x) => x.id === provider);
+    const nextUrl = url.trim();
+    if (p && !p.urlLocked) {
+      if (!/^(https:\/\/[^\s/]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)/i.test(nextUrl)) {
+        throw { message: "URL ต้องเป็น https://… หรือ http://127.0.0.1 สำหรับ endpoint ในเครื่อง" };
+      }
+    }
+    const g = await api.setProvider(provider, nextUrl);
+    setGw(g);
+    setUrl(g.url);
+    await app.refreshModels();
+    return g;
+  };
+
+  return (
+    <Modal title={`ตั้งค่า Provider · ขั้นที่ ${step} จาก 3`} onClose={onClose} width={640}>
+      <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
+        {titles[step - 1]}
+        {step === 1 && " — จะตั้ง URL และรายการโมเดลเริ่มต้นใหม่"}
+        {step === 2 && " — Key เดิมยังใช้ได้ถ้าเป็น provider เดิม; เปลี่ยน provider ควรใส่ Key ใหม่"}
+        {step === 3 && " — โมเดลที่ไม่ผ่านจะถูกซ่อนอัตโนมัติ"}
+      </p>
+      <div className="steps" aria-hidden="true" style={{ marginBottom: 14 }}>
+        {[1, 2, 3].map((i) => (
+          <div key={i} className={i <= step ? "on" : ""} />
+        ))}
+      </div>
+
+      {step === 1 && (
+        <>
+          {providers.length > 0 && (
+            <ProviderPicker providers={providers} selected={provider} onSelect={setProvider} />
+          )}
+          {selected && !selected.urlLocked && (
+            <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="change-provider-url">Gateway URL</label>
+              <input
+                id="change-provider-url"
+                className="input mono"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://… หรือ http://127.0.0.1:port"
+                spellCheck={false}
+              />
+              <span className="field-hint">
+                base API: <span className="mono">{url.replace(/\/+$/, "") || "…"}/v1</span>
+              </span>
+            </div>
+          )}
+          {selected?.urlLocked && (
+            <span className="field-hint" style={{ display: "block", marginTop: 10 }}>
+              URL คงที่: <span className="mono">{selected.defaultUrl}</span>
+            </span>
+          )}
+        </>
+      )}
+
+      {step === 2 && (
+        <>
+          <div className="kv">
+            <div>
+              <span className="k">Provider</span>
+              <span>{gw.displayName}</span>
+            </div>
+            <div>
+              <span className="k">URL</span>
+              <span className="mono" style={{ wordBreak: "break-all" }}>{gw.url}</span>
+            </div>
+          </div>
+          {provider === "anthropic" && (
+            <>
+              <ClaudePlanSignIn
+                onSignedIn={async (g) => {
+                  setGw(g);
+                  setKey("");
+                  setError(null);
+                  try {
+                    await api.refreshProviderModels();
+                    await app.refreshModels();
+                  } catch {
+                    await app.refreshModels();
+                  }
+                  setStep(3);
+                }}
+              />
+              <div className="muted" style={{ fontSize: 13, textAlign: "center", margin: "4px 0" }}>
+                หรือใส่ API key
+              </div>
+            </>
+          )}
+          <ApiKeyField value={key} onChange={(v) => { setKey(v); setError(null); }} savedLast4={gw.keyLast4} provider={provider} />
+          <SecurityNotes provider={provider} />
+        </>
+      )}
+
+      {step === 3 && (
+        <>
+          <TestTable models={app.models} results={test.results} running={test.running} />
+          {test.error && <ErrorState message={test.error} />}
+        </>
+      )}
+
+      {error && <div className="err-box" role="alert">{error}</div>}
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
+        {step === 1 && (
+          <>
+            <button type="button" className="btn" onClick={onClose} disabled={busy}>{th.cancel}</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || !providers.length}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await applyProvider();
+                  setStep(2);
+                } catch (e) {
+                  setError((e as { message: string }).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "กำลังบันทึก…" : th.next}
+            </button>
+          </>
+        )}
+        {step === 2 && (
+          <>
+            <button type="button" className="btn" onClick={() => { setError(null); setStep(1); }} disabled={busy}>{th.back}</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  if (key.trim()) {
+                    const err = keyFormatError(key, provider);
+                    if (err) throw { message: err };
+                    const g = await api.saveApiKey(key.trim());
+                    setGw(g);
+                    setKey("");
+                  } else if (!gw.hasKey) {
+                    throw { message: "กรุณาใส่ API Key" };
+                  }
+                  try {
+                    await api.refreshProviderModels();
+                    await app.refreshModels();
+                  } catch {
+                    await app.refreshModels();
+                  }
+                  setStep(3);
+                } catch (e) {
+                  setError((e as { message: string }).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "กำลังบันทึก…" : th.next}
+            </button>
+          </>
+        )}
+        {step === 3 && (
+          <>
+            <button type="button" className="btn" onClick={() => { setError(null); setStep(2); }} disabled={test.running}>{th.back}</button>
+            <button type="button" className="btn" onClick={() => test.run()} disabled={test.running}>ทดสอบอีกครั้ง</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={test.running}
+              onClick={async () => {
+                await app.refreshModels();
+                await onDone(await api.getGateway());
+              }}
+            >
+              เสร็จ
+            </button>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -252,10 +523,26 @@ function UsageSection() {
   const [days, setDays] = useState(7);
   const [metric, setMetric] = useState<Metric>("spend");
   const [budget, setBudget] = useState<KeyUsage | null>(null);
+  const [usageOk, setUsageOk] = useState<boolean | null>(null);
   const [act, setAct] = useState<{ loading: boolean; data?: KeyActivity | null; error?: string }>({ loading: true });
 
-  useEffect(() => { api.gatewayKeyUsage().then(setBudget).catch(() => setBudget(null)); }, []);
+  useEffect(() => {
+    api.getGateway().then((g) => setUsageOk(g.usageSupported)).catch(() => setUsageOk(false));
+  }, []);
+  useEffect(() => {
+    if (usageOk === false) {
+      setBudget(null);
+      setAct({ loading: false, data: null });
+      return;
+    }
+    if (usageOk !== true) return;
+    api.gatewayKeyUsage().then(setBudget).catch(() => setBudget(null));
+  }, [usageOk]);
   const load = () => {
+    if (usageOk === false) {
+      setAct({ loading: false, data: null });
+      return;
+    }
     setAct({ loading: true });
     const end = new Date();
     const start = new Date(end.getTime() - (days - 1) * 86400000);
@@ -263,7 +550,7 @@ function UsageSection() {
       .then((data) => setAct({ loading: false, data }))
       .catch((e) => setAct({ loading: false, error: (e as { message?: string }).message ?? "โหลดไม่ได้" }));
   };
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [days]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [days, usageOk]);
 
   const a = act.data;
   const mv = (x: { spend: number; totalTokens: number; requests: number }) => (metric === "spend" ? x.spend : metric === "tokens" ? x.totalTokens : x.requests);
@@ -271,11 +558,20 @@ function UsageSection() {
   const peak = a ? Math.max(1e-9, ...a.daily.map(mv)) : 1;
   const modelTotal = a ? Math.max(1e-9, a.models.reduce((s, m) => s + mv(m), 0)) : 1;
 
+  if (usageOk === false) {
+    return (
+      <section>
+        <h2>การใช้งาน</h2>
+        <p className="muted">แดชบอร์ดการใช้งานรองรับเฉพาะ Gosoft Agent Gateway — Provider ปัจจุบันไม่มี endpoint นี้</p>
+      </section>
+    );
+  }
+
   return (
     <section>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
         <h2 style={{ margin: 0 }}>การใช้งาน</h2>
-        <button className="btn" onClick={load} disabled={act.loading}>{act.loading ? "กำลังโหลด…" : "รีเฟรช"}</button>
+        <button className="btn" onClick={load} disabled={act.loading || usageOk !== true}>{act.loading ? "กำลังโหลด…" : "รีเฟรช"}</button>
       </div>
 
       {budget && budget.spend != null && (
@@ -383,24 +679,48 @@ function UpdateKeyDialog({ info, onClose }: { info: GatewayInfo; onClose: () => 
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const test = useModelTest();
-  const { models } = useApp();
+  const { models, refreshModels } = useApp();
   return (
     <Modal title="Update API Key" onClose={onClose} width={640}>
       {!saved ? (
         <form style={{ display: "flex", flexDirection: "column", gap: 16 }} onSubmit={async (e) => {
           e.preventDefault();
-          const err = keyFormatError(key);
+          const err = keyFormatError(key, info.provider);
           if (err) { setError(err); return; }
           try {
             await api.saveApiKey(key.trim());
             setKey("");
             setSaved(true);
+            try {
+              await api.refreshProviderModels();
+              await refreshModels();
+            } catch {
+              await refreshModels();
+            }
             test.run();
           } catch (er) { setError((er as { message: string }).message); }
         }}>
-          <ApiKeyField value={key} onChange={(v) => { setKey(v); setError(null); }} savedLast4={null} />
-          <span className="field-hint">Key ปัจจุบัน: <span className="mono">sk-•••• {info.keyLast4 ?? "—"}</span> · บันทึกแล้วจะทดสอบโมเดลเดิมทันที</span>
-          <SecurityNotes />
+          {info.provider === "anthropic" && (
+            <>
+              <ClaudePlanSignIn
+                onSignedIn={async () => {
+                  setKey("");
+                  setSaved(true);
+                  try {
+                    await api.refreshProviderModels();
+                    await refreshModels();
+                  } catch {
+                    await refreshModels();
+                  }
+                  test.run();
+                }}
+              />
+              <div className="muted" style={{ fontSize: 13, textAlign: "center" }}>หรือใส่ API key</div>
+            </>
+          )}
+          <ApiKeyField value={key} onChange={(v) => { setKey(v); setError(null); }} savedLast4={null} provider={info.provider} />
+          <span className="field-hint">Key ปัจจุบัน: <span className="mono">•••• {info.keyLast4 ?? "—"}</span> · บันทึกแล้วจะทดสอบโมเดลเดิมทันที</span>
+          <SecurityNotes provider={info.provider} />
           {error && <div className="err-box" role="alert">{error}</div>}
           <div className="modal-actions">
             <button type="button" className="btn btn-lg" onClick={onClose}>{th.cancel}</button>
@@ -425,13 +745,23 @@ function UpdateKeyDialog({ info, onClose }: { info: GatewayInfo; onClose: () => 
 function TestDialog({ onClose }: { onClose: () => void }) {
   const test = useModelTest();
   const { models } = useApp();
+  const [provider, setProvider] = useState<ProviderId>("gosoft");
+  useEffect(() => {
+    api.getGateway().then((g) => setProvider(g.provider)).catch(() => setProvider("gosoft"));
+  }, []);
   useEffect(() => { test.run(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   return (
     <Modal title="ทดสอบการเชื่อมต่อ" onClose={onClose} width={640}>
-      <p className="muted">ส่ง <code>Reply exactly: GOSOFT LITELLM OK</code> ไปยังแต่ละโมเดล</p>
+      <p className="muted">
+        {provider === "gosoft" ? (
+          <>ส่ง <code>Reply exactly: GOSOFT LITELLM OK</code> ไปยังแต่ละโมเดล</>
+        ) : (
+          <>ส่ง <code>Reply exactly: DOCASK OK</code> ไปยังแต่ละโมเดล</>
+        )}
+      </p>
       <TestTable models={models} results={test.results} running={test.running} />
       {test.error && <ErrorState message={test.error} />}
-      <span style={{ fontSize: 12, color: "var(--muted)" }}>ผลสำเร็จไม่ได้ยืนยันว่า backend ใช้ค่า reasoning effort จริง · โมเดลที่ไม่ผ่านจะถูกซ่อนไว้ก่อน</span>
+      <span style={{ fontSize: 12, color: "var(--muted)" }}>โมเดลที่ไม่ผ่านจะถูกซ่อนไว้ก่อน</span>
       <div className="modal-actions">
         <button className="btn btn-lg" onClick={() => test.run()} disabled={test.running}>ทดสอบอีกครั้ง</button>
         <button className="btn btn-lg btn-primary" onClick={onClose} disabled={test.running}>{th.close}</button>
@@ -444,20 +774,48 @@ function ModelsSection() {
   const app = useApp();
   const [models, setModels] = useState<ModelConfig[]>(app.models);
   const [dirty, setDirty] = useState(false);
+  const [provider, setProvider] = useState<ProviderId>("gosoft");
+  const [testing, setTesting] = useState(false);
   useEffect(() => { setModels(app.models); }, [app.models]);
+  useEffect(() => {
+    api.getGateway().then((g) => setProvider(g.provider)).catch(() => setProvider("gosoft"));
+  }, []);
+  const editable = provider !== "gosoft" && provider !== "openai";
   return (
     <section>
       <h2>โมเดล</h2>
-      <ModelList models={models} onChange={(m) => { setModels(m); setDirty(true); }} />
+      {provider !== "gosoft" && (
+        <p className="muted" style={{ marginTop: -4, marginBottom: 12, lineHeight: 1.6 }}>
+          หลังเปลี่ยน Provider ควรกดทดสอบการเชื่อมต่อ — โมเดลที่ไม่ผ่านจะถูกซ่อนอัตโนมัติ
+          {editable ? " · แก้ model id ให้ตรงกับ endpoint ของคุณด้านล่าง" : ""}
+        </p>
+      )}
+      <ModelList models={models} onChange={(m) => { setModels(m); setDirty(true); }} editableIds={editable} />
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <button className="btn btn-primary" disabled={!dirty} onClick={async () => { await api.saveModels(models); await app.refreshModels(); setDirty(false); app.toast("บันทึกโมเดลแล้ว"); }}>{th.save}</button>
-        <button className="btn" onClick={async () => { setModels(await api.resetModels()); await app.refreshModels(); setDirty(false); }}>คืนค่า 6 โมเดลตามคู่มือ</button>
+        <button className="btn" onClick={async () => {
+          try {
+            setModels(await api.refreshProviderModels());
+            await app.refreshModels();
+            setDirty(false);
+            app.toast("โหลดโมเดลจาก provider แล้ว");
+          } catch (e) {
+            setModels(await api.resetModels());
+            await app.refreshModels();
+            setDirty(false);
+            app.toast((e as { message: string }).message || "ใช้รายการสำรองแทน");
+          }
+        }}>
+          {provider === "gosoft" ? "โหลดโมเดลจาก Gateway" : "โหลดโมเดลจาก Provider ที่เชื่อม"}
+        </button>
+        <button className="btn" onClick={() => setTesting(true)}>ทดสอบการเชื่อมต่อ</button>
         <button className="btn" onClick={async () => {
           const unhide = models.map((m) => ({ ...m, hidden: false }));
           await api.saveModels(unhide); await app.refreshModels(); setDirty(false); app.toast("แสดงโมเดลที่ซ่อนแล้ว — ควรทดสอบอีกครั้ง");
         }}>แสดงโมเดลที่ซ่อน</button>
       </div>
       <span className="field-hint">ไฟล์ config: %APPDATA%\DocAsk\models.json (ไม่มี Key ในไฟล์นี้)</span>
+      {testing && <TestDialog onClose={() => { setTesting(false); app.refreshModels(); app.recheckGateway(); }} />}
     </section>
   );
 }
@@ -742,7 +1100,20 @@ function RerankRow() {
         label="จัดลำดับใหม่ (reranking)"
         onChange={async (v) => {
           await updateSettings({ rerank: v });
-          toast(v ? (st?.ready || onServer ? "เปิด reranking แล้ว" : "เปิดแล้ว — ดาวน์โหลดโมเดลก่อนจึงจะทำงาน") : "ปิด reranking แล้ว");
+          if (!v) {
+            toast("ปิด reranking แล้ว");
+            return;
+          }
+          if (st?.ready || onServer) {
+            toast("เปิด reranking แล้ว");
+            return;
+          }
+          toast("เปิดแล้ว — กำลังดาวน์โหลดโมเดล reranker…");
+          try {
+            await api.downloadReranker();
+          } catch (e) {
+            toast((e as { message: string }).message);
+          }
         }}
       />
     </div>
@@ -829,6 +1200,58 @@ function CodeSection() {
           </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function ExternalSection() {
+  const { settings, updateSettings, toast } = useApp();
+  const mcpUrl = "http://127.0.0.1:8790/mcp";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(mcpUrl);
+      toast("คัดลอก MCP URL แล้ว");
+    } catch {
+      toast(mcpUrl);
+    }
+  };
+  return (
+    <section>
+      <h2>โปรแกรมอื่น</h2>
+      <p className="muted" style={{ marginTop: -4, marginBottom: 14, lineHeight: 1.6 }}>
+        ให้ BotAsk / agent อื่นค้นเอกสารและบันทึกความรู้จาก DocAsk ผ่าน MCP บนเครื่องนี้เท่านั้น (127.0.0.1) ·
+        Virtual Key ยังอยู่ใน Credential Manager ของ DocAsk — โปรแกรมอื่นไม่เห็น key
+      </p>
+      <div className="list-card">
+        <div className="list-row">
+          <div className="l">
+            <span className="t">อนุญาตให้โปรแกรมอื่นเข้าถึงความรู้</span>
+            <span className="d">เปิดแล้ว DocAsk จะฟัง MCP ที่ localhost ให้อัตโนมัติ — ใน BotAsk ไปที่ Settings › Computer › DocAsk knowledge แล้วกดเชื่อมต่อ</span>
+          </div>
+          <Switch label="อนุญาตให้โปรแกรมอื่นเข้าถึงความรู้" checked={settings.externalMcp} onChange={(v) => updateSettings({ externalMcp: v, externalMcpWrite: v ? settings.externalMcpWrite : false })} />
+        </div>
+        <div className="list-row">
+          <div className="l">
+            <span className="t">อนุญาตให้บันทึกความรู้</span>
+            <span className="d">ให้เรียก <code>save_knowledge</code> เขียนไฟล์ <code>*.knowledge.md</code> ลงโฟลเดอร์ความรู้ของ service (เฉพาะ service ในเครื่อง — ทีมยังเขียนไม่ได้)</span>
+          </div>
+          <Switch
+            label="อนุญาตให้บันทึกความรู้"
+            checked={settings.externalMcpWrite}
+            onChange={(v) => updateSettings({ externalMcpWrite: v, ...(v ? { externalMcp: true } : {}) })}
+          />
+        </div>
+        <div className="list-row">
+          <div className="l">
+            <span className="t">MCP URL</span>
+            <span className="d mono">{mcpUrl}</span>
+          </div>
+          <button className="btn" type="button" onClick={copy}>คัดลอก</button>
+        </div>
+      </div>
+      <p className="muted" style={{ marginTop: 12, fontSize: 13, lineHeight: 1.6 }}>
+        MCP เริ่มเองเมื่อเปิดสวิตช์ด้านบน · ทางเลือก: รัน <code>docask-cli serve</code> โดยไม่เปิด GUI · ตรวจสุขภาพที่ <code>http://127.0.0.1:8790/health</code>
+      </p>
     </section>
   );
 }

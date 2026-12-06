@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { BookMarked, BookOpen, Code2, Copy, Check, Circle, CircleAlert, CircleDot, Download, FileDown, FileSymlink, Globe, RotateCcw, Search, SkipForward, Terminal } from "lucide-react";
-import type { AgentStep, CodeChange, CodePermissionRequest, ExportFormat, Message, PlanStep, Source } from "../lib/types";
+import type { AgentStep, CodeChange, CodePermissionRequest, ExportFormat, Message, PlanStep, Source, UserPromptRequest } from "../lib/types";
 import { th } from "../i18n/th";
 import { api } from "../lib/api";
 import { initials, useApp } from "../state";
@@ -22,6 +22,8 @@ export interface StreamingState {
   plan?: PlanStep[];
   /** a pending "allow reading this outside file?" prompt */
   permission?: CodePermissionRequest | null;
+  /** docs/chat ask_user awaiting a choice or typed reply */
+  userPrompt?: UserPromptRequest | null;
 }
 
 /** "ค้นด้วย: …" — how a follow-up question was understood for the search */
@@ -61,6 +63,12 @@ function stepText(s: AgentStep): string {
       return `ไม่อนุญาตให้รัน: ${s.detail}`;
     case "codeskip":
       return `ข้ามไฟล์ (ไม่ได้รับอนุญาต): ${s.detail}`;
+    case "askuser":
+      return `ถามผู้ใช้: ${s.detail}${s.found ? ` (${s.found} ตัวเลือก)` : ""}`;
+    case "docsearch":
+      return s.found > 0
+        ? `ค้นเอกสารเพิ่ม: ${s.detail || "…"} · ได้ ${s.found} ท่อนใหม่`
+        : `ค้นเอกสารเพิ่ม: ${s.detail || "…"} · ไม่พบท่อนใหม่`;
     case "done":
       return "เสร็จแล้ว";
     case "error": {
@@ -89,6 +97,8 @@ function stepIcon(kind: string) {
   if (kind === "websearch" || kind === "webread") return <Globe {...p} />;
   if (kind === "coderun" || kind === "codeblocked") return <Terminal {...p} />;
   if (kind === "codeskip") return <SkipForward {...p} />;
+  if (kind === "askuser") return <CircleDot {...p} />;
+  if (kind === "docsearch") return <Search {...p} />;
   if (kind.startsWith("code")) return <Code2 {...p} />;
   if (kind === "done") return <Check {...p} />;
   if (kind === "error") return <CircleAlert {...p} />;
@@ -144,14 +154,46 @@ function PermissionPrompt({ req, onResolve }: { req: CodePermissionRequest; onRe
   );
 }
 
+/** Mid-turn ask_user: choices as buttons, plus optional free text. */
+function UserAskPrompt({ req, onResolve }: { req: UserPromptRequest; onResolve?: (answer: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="perm-prompt" role="alertdialog" aria-label="คำถามจากผู้ช่วย">
+      <div className="perm-head">ต้องการข้อมูลเพิ่ม</div>
+      <div className="perm-path" style={{ whiteSpace: "pre-wrap" }}>{req.question}</div>
+      {req.choices.length > 0 && (
+        <div className="perm-actions" style={{ flexWrap: "wrap" }}>
+          {req.choices.map((c) => (
+            <button key={c} className="btn btn-primary" type="button" onClick={() => onResolve?.(c)}>{c}</button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+        <input
+          className="input"
+          style={{ flex: 1 }}
+          placeholder={req.choices.length ? "หรือพิมพ์คำตอบเอง…" : "พิมพ์คำตอบ…"}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) onResolve?.(text.trim()); }}
+        />
+        <button className="btn btn-primary" type="button" disabled={!text.trim()} onClick={() => onResolve?.(text.trim())}>ส่ง</button>
+        <button className="btn" type="button" onClick={() => onResolve?.("")}><SkipForward size={14} strokeWidth={2} aria-hidden="true" />ข้าม</button>
+      </div>
+    </div>
+  );
+}
+
 export function MessageList({
-  messages, streaming, onRetry, retryDisabled, onSaveKnowledge, onResolvePermission,
+  messages, streaming, onRetry, retryDisabled, onSaveKnowledge, onResolvePermission, onResolvePrompt,
 }: {
   messages: Message[]; streaming: StreamingState | null; onRetry: (question: string) => void; retryDisabled: boolean;
   /** "บันทึกเป็นความรู้" from this answer back to the start of the chat */
   onSaveKnowledge?: (messageId: number) => void;
   /** answer the coding agent's "allow reading this outside file?" prompt */
   onResolvePermission?: (allow: boolean) => void;
+  /** answer ask_user (empty = skip) */
+  onResolvePrompt?: (answer: string) => void;
 }) {
   const { settings } = useApp();
   const me = initials(settings.userName || "ผู้ใช้");
@@ -179,16 +221,19 @@ export function MessageList({
           <PlanChecklist steps={streaming.plan} />
           <AgentSteps steps={streaming.steps} />
           {streaming.permission && <PermissionPrompt req={streaming.permission} onResolve={onResolvePermission} />}
+          {streaming.userPrompt && <UserAskPrompt req={streaming.userPrompt} onResolve={onResolvePrompt} />}
           {streaming.changes && <ChangesList changes={streaming.changes} />}
           {streaming.content ? (
             <Markdown text={streaming.content} sources={streaming.sources} trailing={<span className="caret" aria-hidden="true" />} />
-          ) : !streaming.error ? (
+          ) : !streaming.error && !streaming.userPrompt ? (
             <div className="ai-text muted" style={{ fontSize: 14 }}>
               {streaming.sources.length
                 ? `พบ ${streaming.sources.length} ท่อนที่เกี่ยวข้อง กำลังถาม Gateway…`
                 : streaming.steps?.some((s) => s.kind.startsWith("code"))
                   ? "กำลังเขียนโค้ด…"
-                  : "กำลังค้นเอกสาร…"}
+                  : streaming.steps?.some((s) => s.kind === "askuser")
+                    ? "รอคำตอบจากคุณ…"
+                    : "กำลังค้นเอกสาร…"}
               <span className="caret" aria-hidden="true" />
             </div>
           ) : null}

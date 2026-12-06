@@ -1,0 +1,14 @@
+{
+  "id": "search",
+  "description": "Basic search_docs against a local Demo service",
+  "tool": "search_docs",
+  "arguments": {
+    "service": "Demo",
+    "q": "ทดสอบ",
+    "top_k": 5
+  },
+  "expect": {
+    "ok": true,
+    "has": ["passages", "service", "query"]
+  }
+}

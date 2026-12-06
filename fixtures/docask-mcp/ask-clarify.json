@@ -1,0 +1,28 @@
+{
+  "id": "ask-clarify",
+  "description": "Ambiguous HR-style question — DocAsk may return needsUser",
+  "tool": "ask_docs",
+  "arguments": {
+    "service": "Demo",
+    "q": "สิทธิลา",
+    "mock": false
+  },
+  "expect": {
+    "ok": true,
+    "oneOf": [
+      { "needsUser": true, "has": ["clarifyQuestion"] },
+      { "needsUser": false, "has": ["answer"] }
+    ]
+  },
+  "followUp": {
+    "when": "needsUser",
+    "tool": "answer_clarify",
+    "arguments": {
+      "service": "Demo",
+      "q": "สิทธิลา",
+      "clarify_question": "(from previous clarifyQuestion)",
+      "answer": "ลาป่วย"
+    },
+    "expect": { "ok": true, "needsUser": false, "has": ["answer"] }
+  }
+}

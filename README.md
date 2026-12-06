@@ -1,6 +1,6 @@
 # DocAsk
 
-แอปถามตอบจากเอกสารในเครื่อง (local RAG) สำหรับ Windows ใช้ LLM ผ่าน **Gosoft Agent Gateway**
+แอปถามตอบจากเอกสารในเครื่อง (local RAG) สำหรับ Windows ใช้ LLM ผ่าน provider ที่เลือกได้แบบ BotAsk (**Gosoft** / OpenAI / Anthropic / Google Gemini / xAI / Cloudflare AI Gateway / TrustedRouter / Privatemode / OpenAI-compatible) — API key เท่านั้น ไม่มี plan OAuth
 เอกสารและ index อยู่ในเครื่องทั้งหมด อ่านได้ทั้ง PDF, Word, PowerPoint, ข้อความ และรูปภาพ (มี OCR ภาษาไทยในตัว)
 
 ## ⬇️ ดาวน์โหลด
@@ -19,15 +19,18 @@
 1. **ติดตั้ง** — ดับเบิลคลิก `DocAsk_x.y.z_x64-setup.exe`
    ถ้า Windows ขึ้น "Windows protected your PC" ให้กด **More info › Run anyway** (ตัวติดตั้งไม่ได้เซ็นด้วยใบรับรอง)
 2. **Setup Wizard** (ขึ้นอัตโนมัติเมื่อเปิดครั้งแรก)
-   1. Gateway URL — ใช้ค่าเริ่มต้น `https://agent-gateway.gosoft.co.th` ได้เลย
-   2. Virtual Key — วาง key แล้วกดบันทึก (เก็บใน Windows Credential Manager)
+   1. ตั้งค่า Provider (รายการเดียวกับ BotAsk + Gosoft) — API key / endpoint
+     (เปลี่ยนทีหลังได้ที่ ตั้งค่า › **AI Provider** › ตั้งค่า Provider)
+   2. API Key — วาง key แล้วกดบันทึก (เก็บใน Windows Credential Manager)
    3. โมเดล — ใช้ 6 โมเดลตั้งต้น หรือ **นำเข้าจาก VS Code**
    4. ทดสอบ — กดทดสอบ โมเดลที่ผ่านจะพร้อมใช้
 3. **โมเดล Embedding** — ตั้งค่า › Embedding และ Index › **ดาวน์โหลด** `bge-m3` (~570 MB ครั้งเดียว) — เป็นโมเดลในเครื่องตัวเดียวที่ใช้ได้ (ตั้งแต่ v0.12.0) หรือใช้เซิร์ฟเวอร์ embedding ของตัวเอง
    แนะนำ: ตั้งค่า › การค้นหา › **จัดลำดับใหม่ (reranking)** › ดาวน์โหลด (~120 MB) ให้ค้นแม่นขึ้น
 4. **สร้าง Service** — เมนูซ้าย › จัดการ › เพิ่ม service › เลือกโฟลเดอร์เอกสาร แล้วรอ index เสร็จ
-5. **ถาม** — แชตใหม่ › เลือก service › พิมพ์คำถาม · กดเลข `[1]` `[2]` ในคำตอบเพื่อดูท่อนเอกสารที่อ้างถึง
-   (พร้อมรูปจากหน้านั้น ถ้ามี)
+5. **ถาม** — แชตใหม่ › เลือกโหมด **เอกสาร** / **คุยทั่วไป** / **เขียนโค้ด**  
+   - เอกสาร: เลือก service › พิมพ์คำถาม · กดเลข `[1]` `[2]` เพื่อดูท่อนที่อ้าง · โมเดลอาจถามกลับ (`ask_user`) ถ้าคำถามกำกวม · อาจค้นเอกสารเพิ่มแบบจำกัดรอบ (`search_more`) ก่อนตอบ  
+   - คุยทั่วไป: แชตอิสระ (+ ค้นเว็บได้ถ้าเปิด)  
+   - เขียนโค้ด: เลือกโฟลเดอร์โปรเจกต์ ให้ agent แก้ไฟล์ภายใต้สิทธิ์ที่อนุญาต
 
 **เอาเอกสารออกทีละไฟล์:** ปุ่ม **เอกสาร** มุมขวาบนของแชต › ชี้ที่ไฟล์ › ไอคอนถังขยะ
 (ไฟล์ต้นฉบับไม่ถูกลบ ถ้าไฟล์อยู่ในโฟลเดอร์ที่ติดตาม จะถูกข้ามจนกว่าจะกด "นำกลับ" ในรายการ "ไฟล์ที่เอาออก")
@@ -332,12 +335,50 @@ flowchart LR
 
 แอปจะติดตั้งเฉพาะไฟล์ที่เซ็นด้วยกุญแจของโปรเจกต์นี้เท่านั้น เครื่องที่ติดตั้งแบบ NSIS จะอัปเดตด้วย NSIS และเครื่องที่ติดตั้งแบบ MSI จะอัปเดตด้วย MSI
 
+### 7. โหมด CLI และ MCP (`docask-cli.exe`)
+
+ตัวติดตั้งจะวาง `docask-cli.exe` ไว้โฟลเดอร์เดียวกับ `DocAsk.exe` ให้โปรแกรมอื่น (เช่น BotAsk) เรียกค้น/ถาม/บันทึกความรู้ได้โดยไม่ต้องเปิดหน้าต่าง — ใช้ index, โมเดล, Gateway และ Virtual Key **ชุดเดียวกับแอปหลัก**
+
+Virtual Key อ่านจาก Windows Credential Manager ของ DocAsk เท่านั้น — รับทาง argument หรือ env **ไม่ได้** และไม่พิมพ์ลง log
+
+**ตั้งค่า** — ในแอป: ตั้งค่า › โปรแกรมอื่น › เปิด “อนุญาตให้โปรแกรมอื่นเข้าถึงความรู้” (และ “อนุญาตให้บันทึกความรู้” ถ้าต้องการให้เขียน note)
+
+**คำสั่ง one-shot**
+
+```powershell
+docask-cli services --json
+docask-cli search --service hr --q "สิทธิลาป่วย" --top-k 8 --json
+docask-cli ask --service hr --q "ลาป่วยใช้สิทธิ์ยังไง" --json
+docask-cli ask --service hr --q "x" --mock --json
+docask-cli answer-clarify --service hr --q "สิทธิลา" --clarify-question "ประเภทไหน" --answer "ลาป่วย" --json
+docask-cli save-knowledge --service hr --title "ใบลาค้าง" --markdown "## วิธีแก้`n..." --json
+```
+
+**MCP HTTP สำหรับ BotAsk** (เหมือน host-desktop-bridge)
+
+เมื่อเปิดสิทธิ์โปรแกรมอื่นในแอป GUI DocAsk จะฟัง `http://127.0.0.1:8790/mcp` ให้อัตโนมัติ  
+ใน **BotAsk** › Settings › Computer › DocAsk knowledge — ค้นหา DocAsk บนเครื่องแล้วกด **เชื่อมต่อ**
+
+ทางเลือก (ไม่เปิด GUI):
+
+```powershell
+docask-cli serve
+# GET http://127.0.0.1:8790/health
+```
+
+Tools: `list_services` · `search_docs` · `ask_docs` · `answer_clarify` · `save_knowledge` · `draft_knowledge`  
+(สองตัวหลังต้องเปิดอนุญาตเขียน · เขียนได้เฉพาะ service ในเครื่อง — ทีม/`shared` อ่านได้อย่างเดียว)
+
+ค้น (`search` / `search_docs`) เปิด index แบบ read-only — รันคู่กับแอป GUI ได้ · ไม่บันทึกประวัติแชท · service ทีมที่มี index บนเครื่องนี้ค้นได้
+
+**Exit code** — `0` สำเร็จ · `2` argument ผิด · `3` ไม่พบ service / เขียนทีมไม่ได้ (`UNSUPPORTED_SERVICE`) · `4` Gateway · `5` index/ยังไม่เปิดสิทธิ์ภายนอก
+
 ## แก้ปัญหาที่พบบ่อย
 
 | อาการ | ตรวจสอบ |
 |---|---|
 | ต่อ Gateway ไม่ได้ | ต่อ VPN แล้วลองใหม่ · ตรวจ Gateway URL · แอปใช้ proxy และ certificate ของ Windows อัตโนมัติ |
-| 401 | Key หมดอายุ ผิด หรือถูก revoke — ตั้งค่า › Gateway และ Key › Update API Key |
+| 401 | Key หมดอายุ ผิด หรือถูก revoke — ตั้งค่า › AI Provider › Update API Key |
 | 403 | ไม่มีสิทธิ์ใช้โมเดลนี้ — ตรวจสิทธิ์กับ Admin |
 | 404 | Gateway URL หรือชื่อโมเดลไม่ถูกต้อง |
 | 429 | เกินโควตา — รอสักครู่หรือติดต่อ Admin |

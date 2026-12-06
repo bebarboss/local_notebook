@@ -7,8 +7,164 @@ use std::path::{Path, PathBuf};
 
 pub const GROUP_NAME: &str = "Gosoft Agent Gateway";
 pub const DEFAULT_GATEWAY_URL: &str = "https://agent-gateway.gosoft.co.th";
+pub const OPENAI_GATEWAY_URL: &str = "https://api.openai.com";
+pub const ANTHROPIC_GATEWAY_URL: &str = "https://api.anthropic.com";
+pub const GOOGLE_GATEWAY_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+pub const XAI_GATEWAY_URL: &str = "https://api.x.ai";
+pub const TRUSTEDROUTER_GATEWAY_URL: &str = "https://api.trustedrouter.com";
+pub const PRIVATEMODE_GATEWAY_URL: &str = "https://proxyless-api.privatemode.ai";
+/// Placeholder — user replaces ACCOUNT_ID / GATEWAY_ID (Cloudflare AI Gateway OpenAI-compat).
+pub const CLOUDFLARE_GATEWAY_URL: &str =
+    "https://gateway.ai.cloudflare.com/v1/ACCOUNT_ID/GATEWAY_ID/compat";
 pub const API_TYPE: &str = "Chat Completions";
+pub const PROVIDER_GOSOFT: &str = "gosoft";
+pub const PROVIDER_OPENAI: &str = "openai";
+pub const PROVIDER_ANTHROPIC: &str = "anthropic";
+pub const PROVIDER_GOOGLE: &str = "google";
+pub const PROVIDER_XAI: &str = "xai";
+pub const PROVIDER_CLOUDFLARE: &str = "cloudflare";
+pub const PROVIDER_TRUSTEDROUTER: &str = "trustedrouter";
+pub const PROVIDER_PRIVATEMODE: &str = "privatemode";
+pub const PROVIDER_COMPATIBLE: &str = "openai-compatible";
 pub const MODEL_IDS: [&str; 6] = ["godev1", "godev2", "godev3", "gothink1", "gothink2", "gothink3"];
+pub const OPENAI_MODEL_IDS: [&str; 3] = ["gpt-4.1", "gpt-4.1-mini", "gpt-4o"];
+/// Current Claude API IDs (Sonnet 4.5 is retired on the Claude API → 404).
+pub const ANTHROPIC_MODEL_IDS: [&str; 2] = ["claude-sonnet-5-5", "claude-haiku-5-5"];
+pub const GOOGLE_MODEL_ID: &str = "gemini-2.5-flash";
+pub const XAI_MODEL_ID: &str = "grok-4";
+pub const TRUSTEDROUTER_MODEL_ID: &str = "anthropic/claude-sonnet-5-5";
+pub const PRIVATEMODE_MODEL_ID: &str = "glm-latest";
+pub const CLOUDFLARE_MODEL_ID: &str = "openai/gpt-4o";
+
+/// One row in Setup / Settings › เลือก Provider (same catalogue idea as BotAsk).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderOption {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub default_url: String,
+    /// URL is fixed for named providers; editable for openai-compatible / Cloudflare gateway path.
+    pub url_locked: bool,
+}
+
+pub fn provider_catalogue() -> Vec<ProviderOption> {
+    vec![
+        ProviderOption {
+            id: PROVIDER_GOSOFT.into(),
+            name: GROUP_NAME.into(),
+            summary: "Virtual Key จาก Admin · ใช้ผ่าน VPN บริษัท (ค่าเริ่มต้น DocAsk)".into(),
+            default_url: DEFAULT_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_OPENAI.into(),
+            name: "OpenAI".into(),
+            summary: "ใช้ OpenAI API key (DocAsk ไม่รองรับ ChatGPT plan sign-in)".into(),
+            default_url: OPENAI_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_ANTHROPIC.into(),
+            name: "Anthropic".into(),
+            summary: "เข้าสู่ระบบด้วย Claude plan หรือใส่ Anthropic API key".into(),
+            default_url: ANTHROPIC_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_GOOGLE.into(),
+            name: "Google Gemini".into(),
+            summary: "ใช้ Google AI Studio key สำหรับ Gemini API".into(),
+            default_url: GOOGLE_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_XAI.into(),
+            name: "xAI".into(),
+            summary: "ใช้ xAI API key สำหรับ Grok".into(),
+            default_url: XAI_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_CLOUDFLARE.into(),
+            name: "Cloudflare".into(),
+            summary: "ใส่ URL ของ AI Gateway (compat) + API token — ไม่มี OAuth ใน DocAsk".into(),
+            default_url: CLOUDFLARE_GATEWAY_URL.into(),
+            url_locked: false,
+        },
+        ProviderOption {
+            id: PROVIDER_TRUSTEDROUTER.into(),
+            name: "TrustedRouter".into(),
+            summary: "ใช้ TrustedRouter API key สำหรับโมเดลจากหลาย provider".into(),
+            default_url: TRUSTEDROUTER_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_PRIVATEMODE.into(),
+            name: "Privatemode".into(),
+            summary: "ใช้ Privatemode API key สำหรับโมเดลบน confidential computing".into(),
+            default_url: PRIVATEMODE_GATEWAY_URL.into(),
+            url_locked: true,
+        },
+        ProviderOption {
+            id: PROVIDER_COMPATIBLE.into(),
+            name: "Any OpenAI-compatible endpoint".into(),
+            summary: "Azure, Bedrock, Mistral, DeepSeek, Ollama, vLLM หรือ endpoint ของคุณ".into(),
+            default_url: "https://".into(),
+            url_locked: false,
+        },
+    ]
+}
+
+pub fn normalize_provider_id(id: &str) -> String {
+    match id.trim() {
+        PROVIDER_OPENAI => PROVIDER_OPENAI.into(),
+        PROVIDER_ANTHROPIC => PROVIDER_ANTHROPIC.into(),
+        PROVIDER_GOOGLE => PROVIDER_GOOGLE.into(),
+        PROVIDER_XAI => PROVIDER_XAI.into(),
+        PROVIDER_CLOUDFLARE => PROVIDER_CLOUDFLARE.into(),
+        PROVIDER_TRUSTEDROUTER => PROVIDER_TRUSTEDROUTER.into(),
+        PROVIDER_PRIVATEMODE => PROVIDER_PRIVATEMODE.into(),
+        PROVIDER_COMPATIBLE => PROVIDER_COMPATIBLE.into(),
+        _ => PROVIDER_GOSOFT.into(),
+    }
+}
+
+pub fn provider_display_name(id: &str) -> &'static str {
+    match normalize_provider_id(id).as_str() {
+        PROVIDER_OPENAI => "OpenAI",
+        PROVIDER_ANTHROPIC => "Anthropic",
+        PROVIDER_GOOGLE => "Google Gemini",
+        PROVIDER_XAI => "xAI",
+        PROVIDER_CLOUDFLARE => "Cloudflare",
+        PROVIDER_TRUSTEDROUTER => "TrustedRouter",
+        PROVIDER_PRIVATEMODE => "Privatemode",
+        PROVIDER_COMPATIBLE => "OpenAI-compatible",
+        _ => GROUP_NAME,
+    }
+}
+
+pub fn provider_default_url(id: &str) -> &'static str {
+    match normalize_provider_id(id).as_str() {
+        PROVIDER_OPENAI => OPENAI_GATEWAY_URL,
+        PROVIDER_ANTHROPIC => ANTHROPIC_GATEWAY_URL,
+        PROVIDER_GOOGLE => GOOGLE_GATEWAY_URL,
+        PROVIDER_XAI => XAI_GATEWAY_URL,
+        PROVIDER_CLOUDFLARE => CLOUDFLARE_GATEWAY_URL,
+        PROVIDER_TRUSTEDROUTER => TRUSTEDROUTER_GATEWAY_URL,
+        PROVIDER_PRIVATEMODE => PRIVATEMODE_GATEWAY_URL,
+        PROVIDER_COMPATIBLE => "",
+        _ => DEFAULT_GATEWAY_URL,
+    }
+}
+
+/// True when Settings › โมเดล should allow editing model ids (not the fixed Gosoft / OpenAI lists).
+pub fn provider_models_editable(id: &str) -> bool {
+    !matches!(
+        normalize_provider_id(id).as_str(),
+        PROVIDER_GOSOFT | PROVIDER_OPENAI
+    )
+}
 
 /// `%APPDATA%\DocAsk` (override with DOCASK_DATA_DIR for tests/portable use).
 pub fn data_dir() -> PathBuf {
@@ -81,6 +237,12 @@ pub struct Settings {
     /// coding mode: extra command prefixes the agent may run, on top of the ones auto-detected from
     /// the project (e.g. "cargo test", "npm run build"). Each is matched by leading tokens.
     pub code_commands: Vec<String>,
+    /// allow `docask-cli serve` / MCP on localhost to list/search/ask this PC's DocAsk indexes
+    #[serde(default)]
+    pub external_mcp: bool,
+    /// allow external MCP/CLI to write `*.knowledge.md` into a service (requires `external_mcp`)
+    #[serde(default)]
+    pub external_mcp_write: bool,
 }
 
 /// The server that came with this build, else bge-m3 on this PC.
@@ -122,6 +284,8 @@ impl Default for Settings {
             knowledge_dup_check: true,
             knowledge_dup_threshold: 0.85,
             code_commands: Vec::new(),
+            external_mcp: false,
+            external_mcp_write: false,
         }
     }
 }
@@ -195,15 +359,28 @@ impl Settings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GatewayConfig {
+    /// `gosoft` | `openai` | `openai-compatible` — which Setup provider row was chosen.
+    #[serde(default = "default_provider_id")]
+    pub provider: String,
     pub url: String,
     pub last_test_at: Option<i64>,
     pub last_test_passed: Option<u32>,
     pub last_test_total: Option<u32>,
 }
 
+fn default_provider_id() -> String {
+    PROVIDER_GOSOFT.into()
+}
+
 impl Default for GatewayConfig {
     fn default() -> Self {
-        Self { url: DEFAULT_GATEWAY_URL.into(), last_test_at: None, last_test_passed: None, last_test_total: None }
+        Self {
+            provider: PROVIDER_GOSOFT.into(),
+            url: DEFAULT_GATEWAY_URL.into(),
+            last_test_at: None,
+            last_test_passed: None,
+            last_test_total: None,
+        }
     }
 }
 
@@ -220,6 +397,10 @@ impl GatewayConfig {
     pub fn base(&self) -> String {
         normalize_base(&self.url)
     }
+
+    pub fn provider_id(&self) -> String {
+        normalize_provider_id(&self.provider)
+    }
 }
 
 /// Accepts `https://host`, `https://host/` or `https://host/v1` and returns `https://host`.
@@ -232,10 +413,34 @@ pub fn normalize_base(url: &str) -> String {
 }
 
 pub fn validate_gateway_url(url: &str) -> AppResult<String> {
+    validate_gateway_url_for(PROVIDER_GOSOFT, url)
+}
+
+/// Validate a gateway base URL for the chosen provider.
+/// OpenAI-compatible (and Cloudflare path editing) also allow `http://127.0.0.1` / `localhost`.
+pub fn validate_gateway_url_for(provider: &str, url: &str) -> AppResult<String> {
     let u = normalize_base(url);
-    let ok = u.starts_with("https://") && u.len() > "https://".len() && !u.contains(char::is_whitespace);
-    if !ok {
-        return Err(AppError::new("invalid_url", "Gateway URL ต้องขึ้นต้นด้วย https:// และไม่มีช่องว่าง"));
+    if u.contains(char::is_whitespace) || u.len() <= "https://".len().min(u.len()) {
+        return Err(AppError::new("invalid_url", "Gateway URL ไม่ถูกต้อง หรือมีช่องว่าง"));
+    }
+    if matches!(normalize_provider_id(provider).as_str(), PROVIDER_CLOUDFLARE)
+        && (u.contains("ACCOUNT_ID") || u.contains("GATEWAY_ID"))
+    {
+        return Err(AppError::new(
+            "invalid_url",
+            "แทนที่ ACCOUNT_ID และ GATEWAY_ID ใน URL ของ Cloudflare AI Gateway",
+        ));
+    }
+    let https = u.starts_with("https://") && u.len() > "https://".len();
+    let local_http = matches!(
+        normalize_provider_id(provider).as_str(),
+        PROVIDER_COMPATIBLE | PROVIDER_CLOUDFLARE
+    ) && (u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost"));
+    if !https && !local_http {
+        return Err(AppError::new(
+            "invalid_url",
+            "Gateway URL ต้องขึ้นต้นด้วย https:// (หรือ http://127.0.0.1 สำหรับ OpenAI-compatible)",
+        ));
     }
     Ok(u)
 }
@@ -243,6 +448,7 @@ pub fn validate_gateway_url(url: &str) -> AppResult<String> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayInfo {
+    pub provider: String,
     pub group_name: String,
     pub display_name: String,
     pub url: String,
@@ -253,6 +459,8 @@ pub struct GatewayInfo {
     pub last_test_at: Option<i64>,
     pub last_test_passed: Option<u32>,
     pub last_test_total: Option<u32>,
+    /// LiteLLM usage dashboard only exists on Gosoft Gateway.
+    pub usage_supported: bool,
 }
 
 // ---------------------------------------------------------------- models
@@ -294,14 +502,91 @@ impl Default for ModelConfig {
 }
 
 pub fn chat_url(base: &str) -> String {
-    format!("{}/v1/chat/completions", normalize_base(base))
+    chat_url_for(PROVIDER_GOSOFT, base)
+}
+
+/// Chat Completions URL for a provider base.
+/// Google Gemini's OpenAI-compat root already ends with `/openai` — do not append `/v1`.
+pub fn chat_url_for(provider: &str, base: &str) -> String {
+    let b = normalize_base(base);
+    match normalize_provider_id(provider).as_str() {
+        PROVIDER_GOOGLE => format!("{b}/chat/completions"),
+        PROVIDER_CLOUDFLARE if b.contains("/compat") => format!("{b}/chat/completions"),
+        _ => format!("{b}/v1/chat/completions"),
+    }
+}
+
+fn simple_models(ids: &[&str], url: &str) -> Vec<ModelConfig> {
+    ids.iter()
+        .map(|id| ModelConfig {
+            id: (*id).into(),
+            name: (*id).into(),
+            url: url.into(),
+            thinking: false,
+            supports_reasoning_effort: vec![],
+            context_window: 128_000,
+            max_output_tokens: 16_384,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Build chat model rows from a live `/v1/models` listing (skip embeddings / rerankers).
+pub fn models_from_provider_ids(provider: &str, base: &str, ids: &[String]) -> Vec<ModelConfig> {
+    let url = chat_url_for(provider, base);
+    let chat: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| is_likely_chat_model(id))
+        .collect();
+    let use_ids: Vec<&str> = if chat.is_empty() {
+        ids.iter().map(String::as_str).collect()
+    } else {
+        chat
+    };
+    simple_models(&use_ids, &url)
+}
+
+fn is_likely_chat_model(id: &str) -> bool {
+    let l = id.to_ascii_lowercase();
+    !(l.contains("embed")
+        || l.contains("rerank")
+        || l.contains("moderation")
+        || l.contains("tts")
+        || l.contains("whisper")
+        || l.contains("dall-e")
+        || l.contains("davinci")
+        || l.contains("babbage")
+        || l.contains("ada-")
+        || l.ends_with("-ada"))
 }
 
 pub fn default_models(base: &str) -> Vec<ModelConfig> {
-    MODEL_IDS
-        .iter()
-        .map(|id| ModelConfig { id: id.to_string(), name: id.to_string(), url: chat_url(base), ..Default::default() })
-        .collect()
+    default_models_for(PROVIDER_GOSOFT, base)
+}
+
+/// Default model rows for a provider at `base` (already normalized).
+pub fn default_models_for(provider: &str, base: &str) -> Vec<ModelConfig> {
+    let url = chat_url_for(provider, base);
+    match normalize_provider_id(provider).as_str() {
+        PROVIDER_OPENAI => simple_models(&OPENAI_MODEL_IDS, &url),
+        PROVIDER_ANTHROPIC => simple_models(&ANTHROPIC_MODEL_IDS, &url),
+        PROVIDER_GOOGLE => simple_models(&[GOOGLE_MODEL_ID], &url),
+        PROVIDER_XAI => simple_models(&[XAI_MODEL_ID], &url),
+        PROVIDER_TRUSTEDROUTER => simple_models(&[TRUSTEDROUTER_MODEL_ID], &url),
+        PROVIDER_PRIVATEMODE => simple_models(&[PRIVATEMODE_MODEL_ID], &url),
+        PROVIDER_CLOUDFLARE => simple_models(&[CLOUDFLARE_MODEL_ID], &url),
+        PROVIDER_COMPATIBLE => simple_models(&["default"], &url),
+        _ => MODEL_IDS
+            .iter()
+            .map(|id| ModelConfig {
+                id: id.to_string(),
+                name: id.to_string(),
+                url: url.clone(),
+                ..Default::default()
+            })
+            .collect(),
+    }
 }
 
 pub fn models_path() -> PathBuf {
@@ -320,11 +605,12 @@ pub fn save_models(models: &[ModelConfig]) -> AppResult<()> {
 }
 
 /// Point every model that used the old gateway at the new one.
-pub fn rebase_models(models: &mut [ModelConfig], old_base: &str, new_base: &str) {
+pub fn rebase_models(models: &mut [ModelConfig], provider: &str, old_base: &str, new_base: &str) {
     let old = normalize_base(old_base);
+    let next = chat_url_for(provider, new_base);
     for m in models.iter_mut() {
         if m.url.starts_with(&old) || m.url.is_empty() {
-            m.url = chat_url(new_base);
+            m.url = next.clone();
         }
     }
 }
@@ -480,6 +766,42 @@ mod tests {
     fn normalizes_base() {
         assert_eq!(normalize_base("https://a.b/v1/"), "https://a.b");
         assert!(validate_gateway_url("http://a.b").is_err());
+        assert!(validate_gateway_url_for(PROVIDER_COMPATIBLE, "http://127.0.0.1:4000").is_ok());
+        assert_eq!(default_models_for(PROVIDER_OPENAI, OPENAI_GATEWAY_URL).len(), 3);
+    }
+
+    #[test]
+    fn catalogue_matches_botask_plus_gosoft() {
+        let ids: Vec<_> = provider_catalogue().into_iter().map(|p| p.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "gosoft",
+                "openai",
+                "anthropic",
+                "google",
+                "xai",
+                "cloudflare",
+                "trustedrouter",
+                "privatemode",
+                "openai-compatible",
+            ]
+        );
+    }
+
+    #[test]
+    fn google_chat_url_skips_extra_v1() {
+        let u = chat_url_for(PROVIDER_GOOGLE, GOOGLE_GATEWAY_URL);
+        assert_eq!(
+            u,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert!(!u.contains("/openai/v1/"));
+    }
+
+    #[test]
+    fn cloudflare_placeholder_rejected() {
+        assert!(validate_gateway_url_for(PROVIDER_CLOUDFLARE, CLOUDFLARE_GATEWAY_URL).is_err());
     }
 
     #[test]

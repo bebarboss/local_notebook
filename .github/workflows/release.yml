@@ -37,6 +37,11 @@ jobs:
 
       - run: npm ci
 
+      # Build the console companion first, so target/release/docask-cli.exe exists before the
+      # bundle step validates bundle.resources (tauri-build checks the paths at build-script time).
+      - name: Build docask-cli (console companion)
+        run: cargo build --release --bin docask-cli --manifest-path src-tauri/Cargo.toml
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,6 +52,8 @@ jobs:
           # A public, stable URL, so it lives here rather than in a secret.
           DOCASK_EMBED_URL: https://docask.cobie.online
         with:
+          # --config merges the bundle-only overlay that ships docask-cli.exe next to DocAsk.exe
+          args: --config tauri.bundle.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: DocAsk ${{ github.ref_name }}
           releaseBody: "ติดตั้งครั้งแรก: ดาวน์โหลด DocAsk_*_x64-setup.exe · เครื่องที่ติดตั้งแล้วจะได้รับอัปเดตในแอปอัตโนมัติ"

@@ -91,6 +91,25 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
+    /// Open an existing index read-only, for a companion process (the `docask-cli` tool) to
+    /// search while the GUI has it open. `SQLITE_OPEN_READ_ONLY` + a 5 s busy timeout, and
+    /// deliberately NOT `immutable` so rows the GUI just wrote to the WAL are visible. Runs no
+    /// migration and creates nothing — a missing file is an error, never a fresh empty index.
+    pub fn open_read_only(path: &Path) -> AppResult<Self> {
+        use rusqlite::OpenFlags;
+        if !path.is_file() {
+            return Err(crate::errors::AppError::new("index_missing", format!("ไม่พบไฟล์ index: {}", path.display())));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Ok(Self { conn, path: path.to_path_buf(), cache: None })
+    }
+
+    /// The most recent document index time (unix seconds), or None when the index is empty.
+    pub fn last_indexed_at(&self) -> AppResult<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MAX(indexed_at) FROM documents", [], |r| r.get::<_, Option<i64>>(0))?)
+    }
+
     pub fn open(path: &Path) -> AppResult<Self> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
@@ -521,15 +540,25 @@ impl VectorStore for SqliteStore {
 #[derive(Default)]
 pub struct Stores {
     map: parking_lot::Mutex<std::collections::HashMap<String, std::sync::Arc<parking_lot::Mutex<SqliteStore>>>>,
+    /// the `docask-cli` tool opens every index read-only (never migrates or writes); the GUI stays read-write
+    read_only: bool,
 }
 
 impl Stores {
+    /// A read-only set of stores for the CLI: every `get` opens the index with
+    /// `open_read_only`, so it can search alongside a running GUI without touching the files.
+    pub fn new_read_only() -> Self {
+        Self { read_only: true, ..Default::default() }
+    }
+
     pub fn get(&self, service_id: &str) -> AppResult<std::sync::Arc<parking_lot::Mutex<SqliteStore>>> {
         let mut m = self.map.lock();
         if let Some(s) = m.get(service_id) {
             return Ok(s.clone());
         }
-        let s = std::sync::Arc::new(parking_lot::Mutex::new(SqliteStore::open(&crate::services::index_path(service_id))?));
+        let path = crate::services::index_path(service_id);
+        let store = if self.read_only { SqliteStore::open_read_only(&path)? } else { SqliteStore::open(&path)? };
+        let s = std::sync::Arc::new(parking_lot::Mutex::new(store));
         m.insert(service_id.to_string(), s.clone());
         Ok(s)
     }

@@ -3,6 +3,14 @@
 pub mod agent;
 pub mod background;
 pub mod chats;
+pub mod clarify;
+pub mod claude_sign_in;
+pub mod docs_gather;
+pub mod cli;
+pub mod loopback_redirect;
+pub mod oauth_util;
+pub mod external;
+pub mod mcp_http;
 pub mod codefs;
 pub mod coderun;
 pub mod coding;
@@ -56,6 +64,40 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        // Keep Claude/OAuth out of the *main* DocAsk webview (avoids "localhost refused to connect").
+        // Headless windows (`hw-*` from headless.rs) must still load DDG/Bing in-process for ค้นเว็บ.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("docask-nav")
+                .on_navigation(|webview, url| {
+                    if webview.label().starts_with("hw-") {
+                        return true;
+                    }
+                    let scheme = url.scheme();
+                    let host = url.host_str().unwrap_or("");
+                    let loopback = matches!(
+                        host,
+                        "localhost" | "127.0.0.1" | "::1" | "tauri.localhost" | "ipc.localhost"
+                    );
+                    if matches!(scheme, "tauri" | "asset" | "data") {
+                        return true;
+                    }
+                    // App UI (Vite or embedded). Never load OAuth `/callback` in the webview —
+                    // that page belongs to the system browser + our loopback listener.
+                    if loopback {
+                        if url.path().starts_with("/callback") {
+                            return false;
+                        }
+                        return true;
+                    }
+                    // Claude authorize (and any other external page) → system browser only.
+                    if matches!(scheme, "http" | "https") {
+                        let _ = crate::commands::open_browser(url.as_str());
+                        return false;
+                    }
+                    true
+                })
+                .build(),
+        )
         .on_window_event(background::on_window_event)
         .setup(|app| {
             let handle = app.handle().clone();
@@ -90,6 +132,9 @@ pub fn run() {
 
             // watch every service folder and catch up on changes made while closed
             let st = app.state::<AppState>();
+            // BotAsk (and others) discover DocAsk via localhost MCP when this is on
+            external::bind_app(handle.clone());
+            mcp_http::ensure_running(st.settings.lock().external_mcp);
             let services = st.services.lock().list();
             for s in &services {
                 st.watchers.watch(s);
@@ -119,16 +164,23 @@ pub fn run() {
             commands::open_knowledge_folder,
             commands::set_autostart,
             commands::save_settings,
+            commands::list_providers,
             commands::get_gateway,
+            commands::set_provider,
             commands::set_gateway_url,
             commands::reset_gateway_url,
             commands::save_api_key,
+            commands::begin_claude_sign_in,
+            commands::finish_claude_sign_in,
+            commands::sign_in_claude_plan,
+            commands::cancel_claude_sign_in,
             commands::remove_provider,
             commands::check_gateway,
             commands::gateway_status,
             commands::gateway_key_usage,
             commands::gateway_key_activity,
             commands::list_models,
+            commands::refresh_provider_models,
             commands::save_models,
             commands::reset_models,
             commands::import_vscode_models,
@@ -158,6 +210,7 @@ pub fn run() {
             commands::open_url,
             commands::undo_code_changes,
             commands::resolve_code_permission,
+            commands::resolve_user_prompt,
             commands::export_answer,
             commands::open_project_folder,
             commands::open_in_editor,

@@ -17,6 +17,7 @@ import type {
   ChatChanges,
   ChatPlan,
   CodePermissionRequest,
+  UserPromptRequest,
   ChatDone,
   ChatSources,
   ChatStep,
@@ -37,6 +38,7 @@ import type {
   EmbeddingStatus,
   GatewayInfo,
   GatewayStatus,
+  ProviderOption,
   KeyUsage,
   KeyActivity,
   ImageInfo,
@@ -67,6 +69,8 @@ export interface EventMap {
   "chat-plan": ChatPlan;
   /** the coding agent asks to read a file outside the project folder */
   "code-permission-request": CodePermissionRequest;
+  /** docs/chat: model asks the user a clarifying question or choice */
+  "user-prompt-request": UserPromptRequest;
   "chat-done": ChatDone;
   "chat-error": { requestId: string; chatId: string; error: AppError };
   "index-progress": IndexProgress;
@@ -111,10 +115,19 @@ export interface Backend {
   setAutostart(enabled: boolean): Promise<boolean>;
   saveSettings(s: Settings): Promise<Settings>;
   // gateway + key
+  listProviders(): Promise<ProviderOption[]>;
   getGateway(): Promise<GatewayInfo>;
+  setProvider(provider: string, url?: string): Promise<GatewayInfo>;
   setGatewayUrl(url: string): Promise<GatewayInfo>;
   resetGatewayUrl(): Promise<GatewayInfo>;
   saveApiKey(key: string): Promise<GatewayInfo>;
+  /** Claude plan OAuth (BotAsk-style): returns authorize URL (listener only). */
+  beginClaudeSignIn(): Promise<string>;
+  /** Wait for browser redirect, store plan token, return gateway. */
+  finishClaudeSignIn(): Promise<GatewayInfo>;
+  /** Listen first, then open system browser, then store plan token. */
+  signInClaudePlan(): Promise<GatewayInfo>;
+  cancelClaudeSignIn(): Promise<void>;
   removeProvider(): Promise<void>;
   gatewayStatus(): Promise<GatewayStatus>;
   checkGateway(): Promise<GatewayStatus>;
@@ -124,6 +137,8 @@ export interface Backend {
   listModels(): Promise<ModelConfig[]>;
   saveModels(models: ModelConfig[]): Promise<ModelConfig[]>;
   resetModels(): Promise<ModelConfig[]>;
+  /** Replace models with the live `/v1/models` list from the connected provider. */
+  refreshProviderModels(): Promise<ModelConfig[]>;
   importVsCodeModels(path: string): Promise<ModelConfig[]>;
   testModels(models?: string[]): Promise<TestResult[]>;
   // services
@@ -164,6 +179,7 @@ export interface Backend {
   undoCodeChanges(chatId: string, messageId: number): Promise<UndoResult>;
   /** answer an "allow reading this outside file?" prompt from the coding agent */
   resolveCodePermission(requestId: string, allow: boolean): Promise<void>;
+  resolveUserPrompt(requestId: string, answer: string): Promise<void>;
   /** open the coding project folder in the OS file manager */
   openProjectFolder(path: string): Promise<void>;
   /** open the coding project folder in VS Code (needs the `code` command on PATH) */
@@ -261,10 +277,16 @@ function createTauriBackend(): Backend {
     getAutostart: () => call("get_autostart"),
     setAutostart: (enabled) => call("set_autostart", { enabled }),
     saveSettings: (settings) => call("save_settings", { settings }),
+    listProviders: () => call("list_providers"),
     getGateway: () => call("get_gateway"),
+    setProvider: (provider, url) => call("set_provider", { provider, url: url ?? null }),
     setGatewayUrl: (url) => call("set_gateway_url", { url }),
     resetGatewayUrl: () => call("reset_gateway_url"),
     saveApiKey: (key) => call("save_api_key", { key }),
+    beginClaudeSignIn: () => call("begin_claude_sign_in"),
+    finishClaudeSignIn: () => call("finish_claude_sign_in"),
+    signInClaudePlan: () => call("sign_in_claude_plan"),
+    cancelClaudeSignIn: () => call("cancel_claude_sign_in"),
     removeProvider: () => call("remove_provider"),
     gatewayStatus: () => call("gateway_status"),
     checkGateway: () => call("check_gateway"),
@@ -273,6 +295,7 @@ function createTauriBackend(): Backend {
     listModels: () => call("list_models"),
     saveModels: (models) => call("save_models", { models }),
     resetModels: () => call("reset_models"),
+    refreshProviderModels: () => call("refresh_provider_models"),
     importVsCodeModels: (path) => call("import_vscode_models", { path }),
     testModels: (models) => call("test_models", { models: models ?? null }),
     listServices: () => call("list_services"),
@@ -309,6 +332,7 @@ function createTauriBackend(): Backend {
     },
     undoCodeChanges: (chatId, messageId) => call("undo_code_changes", { chatId, messageId }),
     resolveCodePermission: (requestId, allow) => call("resolve_code_permission", { requestId, allow }),
+    resolveUserPrompt: (requestId, answer) => call("resolve_user_prompt", { requestId, answer }),
     openProjectFolder: (path) => call("open_project_folder", { path }),
     openInEditor: (path) => call("open_in_editor", { path }),
     stop: (requestId) => call("stop_generation", { requestId }),

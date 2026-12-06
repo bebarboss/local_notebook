@@ -1,6 +1,6 @@
-//! Shared bits for the live "activity" steps that the web-research and coding loops emit, plus a
-//! small tool-argument parser they reuse. (The old document "gather"/agentic loop was removed — docs
-//! mode now answers on the first retrieval, no extra Gateway round before the reply.)
+//! Shared bits for the live "activity" steps that the web-research, docs-gather, and coding loops
+//! emit, plus a small tool-argument parser they reuse. Docs mode may run a bounded `search_more`
+//! gather (`docs_gather`) after the first retrieval — not an open-ended agentic loop.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

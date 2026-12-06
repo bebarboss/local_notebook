@@ -102,7 +102,7 @@ export function createMockBackend(): Backend {
   let settings: Settings = {
     theme: "system", userName: "navaritrod", setupDone: false, historyTurns: 20, autoDeleteDays: 0,
     topK: 5, threshold: 0.3, chunkSize: 1000, chunkOverlap: 150, embeddingModel: "bge-m3", teamServer: false, lastServiceId: "hr",
-    updateUrl: "https://docask.example.internal/latest.json", autoCheckUpdate: true, ocrEnabled: true, keepImages: true, rerank: true, hybrid: true, indexLoad: "normal", font: "looped", textSize: "m", startHidden: true, knowledgeDupCheck: true, knowledgeDupThreshold: 0.85, codeCommands: [],
+    updateUrl: "https://docask.example.internal/latest.json", autoCheckUpdate: true, ocrEnabled: true, keepImages: true, rerank: true, hybrid: true, indexLoad: "normal", font: "looped", textSize: "m", startHidden: true, knowledgeDupCheck: true, knowledgeDupThreshold: 0.85, codeCommands: [], externalMcp: false, externalMcpWrite: false,
   };
   try {
     const saved = localStorage.getItem("docask-mock-settings");
@@ -112,10 +112,23 @@ export function createMockBackend(): Backend {
   if (new URLSearchParams(location.search).get("setup") === "done") settings.setupDone = true;
 
   let gateway: GatewayInfo = {
+    provider: "gosoft",
     groupName: "Gosoft Agent Gateway", displayName: "Gosoft Agent Gateway",
     url: DEFAULT_GATEWAY_URL, defaultUrl: DEFAULT_GATEWAY_URL, apiType: "Chat Completions",
     hasKey: true, keyLast4: "x7Kp", lastTestAt: t0 - 3e6, lastTestPassed: 5, lastTestTotal: 6,
+    usageSupported: true,
   };
+  const providers = [
+    { id: "gosoft" as const, name: "Gosoft Agent Gateway", summary: "Virtual Key จาก Admin · ใช้ผ่าน VPN บริษัท (ค่าเริ่มต้น DocAsk)", defaultUrl: DEFAULT_GATEWAY_URL, urlLocked: true },
+    { id: "openai" as const, name: "OpenAI", summary: "ใช้ OpenAI API key (ไม่มี ChatGPT plan sign-in)", defaultUrl: "https://api.openai.com", urlLocked: true },
+    { id: "anthropic" as const, name: "Anthropic", summary: "เข้าสู่ระบบด้วย Claude plan หรือใส่ Anthropic API key", defaultUrl: "https://api.anthropic.com", urlLocked: true },
+    { id: "google" as const, name: "Google Gemini", summary: "ใช้ Google AI Studio key สำหรับ Gemini API", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", urlLocked: true },
+    { id: "xai" as const, name: "xAI", summary: "ใช้ xAI API key สำหรับ Grok", defaultUrl: "https://api.x.ai", urlLocked: true },
+    { id: "cloudflare" as const, name: "Cloudflare", summary: "ใส่ URL ของ AI Gateway (compat) + API token", defaultUrl: "https://gateway.ai.cloudflare.com/v1/ACCOUNT_ID/GATEWAY_ID/compat", urlLocked: false },
+    { id: "trustedrouter" as const, name: "TrustedRouter", summary: "ใช้ TrustedRouter API key สำหรับโมเดลจากหลาย provider", defaultUrl: "https://api.trustedrouter.com", urlLocked: true },
+    { id: "privatemode" as const, name: "Privatemode", summary: "ใช้ Privatemode API key สำหรับโมเดลบน confidential computing", defaultUrl: "https://proxyless-api.privatemode.ai", urlLocked: true },
+    { id: "openai-compatible" as const, name: "Any OpenAI-compatible endpoint", summary: "Azure, Bedrock, Mistral, DeepSeek, Ollama, vLLM หรือ endpoint ของคุณ", defaultUrl: "https://", urlLocked: false },
+  ];
   let models: ModelConfig[] = defaultModels(gateway.url).map((m) => (m.id === "gothink3" ? { ...m, hidden: true } : m));
   let status: GatewayStatus = { state: "ok", message: null, checkedAt: now() };
   let localBgeM3 = false;
@@ -186,7 +199,26 @@ export function createMockBackend(): Backend {
     getAutostart: async () => autostart,
     setAutostart: async (on) => (autostart = on),
     saveSettings: async (s) => { settings = clone(s); persist(); return clone(settings); },
+    listProviders: async () => clone(providers),
     getGateway: async () => clone(gateway),
+    setProvider: async (provider, url) => {
+      const p = providers.find((x) => x.id === provider) ?? providers[0];
+      const nextUrl = (url?.trim() || p.defaultUrl).replace(/\/+$/, "");
+      gateway = {
+        ...gateway,
+        provider: p.id,
+        groupName: p.name,
+        displayName: p.name,
+        url: nextUrl,
+        defaultUrl: p.defaultUrl || nextUrl,
+        usageSupported: p.id === "gosoft",
+        lastTestAt: null,
+        lastTestPassed: null,
+        lastTestTotal: null,
+      };
+      models = defaultModels(gateway.url);
+      return clone(gateway);
+    },
     setGatewayUrl: async (url) => { gateway = { ...gateway, url: url.trim().replace(/\/+$/, "") }; return clone(gateway); },
     resetGatewayUrl: async () => { gateway = { ...gateway, url: gateway.defaultUrl }; return clone(gateway); },
     saveApiKey: async (key) => {
@@ -194,8 +226,36 @@ export function createMockBackend(): Backend {
       gateway = { ...gateway, hasKey: true, keyLast4: key.trim().slice(-4) };
       return clone(gateway);
     },
+    beginClaudeSignIn: async () => {
+      await wait(100);
+      return "https://claude.com/cai/oauth/authorize?mock=1";
+    },
+    finishClaudeSignIn: async () => {
+      await wait(400);
+      gateway = { ...gateway, hasKey: true, keyLast4: "plan", provider: "anthropic", displayName: "Anthropic", groupName: "Anthropic" };
+      return clone(gateway);
+    },
+    signInClaudePlan: async () => {
+      await wait(400);
+      gateway = { ...gateway, hasKey: true, keyLast4: "plan", provider: "anthropic", displayName: "Anthropic", groupName: "Anthropic" };
+      return clone(gateway);
+    },
+    cancelClaudeSignIn: async () => {},
     removeProvider: async () => {
-      gateway = { ...gateway, hasKey: false, keyLast4: null, url: gateway.defaultUrl, lastTestAt: null, lastTestPassed: null, lastTestTotal: null };
+      gateway = {
+        ...gateway,
+        provider: "gosoft",
+        groupName: "Gosoft Agent Gateway",
+        displayName: "Gosoft Agent Gateway",
+        hasKey: false,
+        keyLast4: null,
+        url: DEFAULT_GATEWAY_URL,
+        defaultUrl: DEFAULT_GATEWAY_URL,
+        usageSupported: true,
+        lastTestAt: null,
+        lastTestPassed: null,
+        lastTestTotal: null,
+      };
       models = defaultModels(gateway.url);
       settings = { ...settings, setupDone: false };
       persist();
@@ -243,6 +303,7 @@ export function createMockBackend(): Backend {
     listModels: async () => clone(models),
     saveModels: async (m) => { models = clone(m); return clone(models); },
     resetModels: async () => { models = defaultModels(gateway.url); return clone(models); },
+    refreshProviderModels: async () => { models = defaultModels(gateway.url); return clone(models); },
     importVsCodeModels: async () => { await wait(300); models = defaultModels(gateway.url); return clone(models); },
     testModels: async (only) => {
       const results: TestResult[] = [];
@@ -660,6 +721,7 @@ export function createMockBackend(): Backend {
     undoCodeChanges: async () => ({ restored: 1, deleted: 1 }),
     exportAnswer: async (_content, format, suggestedName) => `D:\\Downloads\\${suggestedName}.${format}`,
     resolveCodePermission: async () => {},
+    resolveUserPrompt: async () => {},
     openProjectFolder: async () => {},
     openInEditor: async () => {},
     pickZip: async () => "C:\\Users\\me\\Downloads\\DocAsk-HR-นโยบาย.zip",

@@ -51,6 +51,19 @@ pub struct Request<'a> {
     pub messages: &'a [ChatMessage],
 }
 
+/// Anthropic API keys / Claude plan tokens need `anthropic-version`; plan OAuth also needs the beta.
+fn apply_bearer(mut rb: reqwest::RequestBuilder, key: &str) -> reqwest::RequestBuilder {
+    rb = rb.bearer_auth(key);
+    let key = key.trim();
+    if key.starts_with("sk-ant-") {
+        rb = rb.header("anthropic-version", "2023-06-01");
+    }
+    if crate::claude_sign_in::is_plan_token(key) {
+        rb = rb.header("anthropic-beta", "oauth-2025-04-20");
+    }
+    rb
+}
+
 async fn send(req: &Request<'_>, stream: bool, total_timeout: Option<Duration>) -> AppResult<reqwest::Response> {
     let body = Body {
         model: req.model,
@@ -59,7 +72,7 @@ async fn send(req: &Request<'_>, stream: bool, total_timeout: Option<Duration>) 
         max_tokens: req.max_tokens,
         reasoning_effort: req.effort,
     };
-    let mut rb = CLIENT.post(req.url).bearer_auth(req.key).json(&body);
+    let mut rb = apply_bearer(CLIENT.post(req.url), req.key).json(&body);
     if stream {
         rb = rb.header("Accept", "text/event-stream");
     }
@@ -84,11 +97,20 @@ pub async fn complete(req: &Request<'_>) -> AppResult<String> {
     Ok(v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or_default().to_string())
 }
 
-/// Non-streaming call with its own time limit (long jobs such as writing notes).
-pub async fn complete_within(req: &Request<'_>, limit: Duration) -> AppResult<String> {
+/// Non-streaming call with its own time limit that also returns token usage
+/// `(content, prompt_tokens, completion_tokens)` — the primary; `complete_within` drops the usage.
+pub async fn complete_with_usage(req: &Request<'_>, limit: Duration) -> AppResult<(String, u64, u64)> {
     let resp = send(req, false, Some(limit)).await?;
     let v: serde_json::Value = resp.json().await.map_err(AppError::from)?;
-    Ok(v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or_default().to_string())
+    let text = v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or_default().to_string();
+    let prompt = v.pointer("/usage/prompt_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
+    let completion = v.pointer("/usage/completion_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
+    Ok((text, prompt, completion))
+}
+
+/// Non-streaming call with its own time limit (long jobs such as writing notes).
+pub async fn complete_within(req: &Request<'_>, limit: Duration) -> AppResult<String> {
+    Ok(complete_with_usage(req, limit).await?.0)
 }
 
 /// One function the model asked to call during a tool-calling round.
@@ -134,7 +156,12 @@ pub async fn complete_tools(
     limit: Duration,
 ) -> AppResult<Reply> {
     let body = ToolBody { model, messages, stream: false, max_tokens, reasoning_effort: effort, tools, tool_choice: "auto" };
-    let resp = CLIENT.post(url).bearer_auth(key).json(&body).timeout(limit).send().await.map_err(AppError::from)?;
+    let resp = apply_bearer(CLIENT.post(url), key)
+        .json(&body)
+        .timeout(limit)
+        .send()
+        .await
+        .map_err(AppError::from)?;
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
@@ -239,12 +266,10 @@ pub fn parse_sse_line(line: &str) -> SseLine {
     }
 }
 
-/// GET /v1/models — used to tell "VPN down" apart from "key bad".
+/// GET /v1/models — used to tell "VPN down" apart from "key bad", and to populate the model list.
 pub async fn list_models(base: &str, key: &str) -> AppResult<Vec<String>> {
     let url = format!("{}/v1/models", crate::config::normalize_base(base));
-    let resp = CLIENT
-        .get(&url)
-        .bearer_auth(key)
+    let resp = apply_bearer(CLIENT.get(&url), key)
         .timeout(Duration::from_secs(15))
         .send()
         .await

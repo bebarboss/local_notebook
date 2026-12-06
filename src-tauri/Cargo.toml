@@ -1,13 +1,21 @@
 [package]
 name = "docask"
-version = "0.32.0"
+version = "0.33.0"
 description = "DocAsk — ถามตอบจากเอกสารในเครื่อง (RAG) ผ่าน Gosoft Agent Gateway"
 edition = "2021"
 rust-version = "1.77"
+# the GUI app — so `cargo run` / `tauri dev` never pick the `docask-cli` console bin by mistake
+default-run = "docask"
 
 [lib]
 name = "docask_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Console companion: `docask-cli.exe` ships next to DocAsk.exe (see tauri.conf.json bundle).
+# A hyphen in the file name makes the bin name "docask-cli" automatically.
+[[bin]]
+name = "docask-cli"
+path = "src/bin/docask-cli.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -28,7 +36,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-util = "0.7"
 futures-util = "0.3"
 # rustls + Windows certificate store (corporate CA); system proxy is read by reqwest on Windows.
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "http2", "charset", "blocking"] }
 keyring = { version = "3", features = ["windows-native"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 pdf-extract = "0.7"
@@ -51,6 +59,8 @@ tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 hex = "0.4"
 dirs = "5"
 uuid = { version = "1", features = ["v4"] }
+# docask-cli argument parsing
+clap = { version = "4.5", features = ["derive"] }
 regex = "1"
 once_cell = "1"
 # web research (DuckDuckGo): parse the SERP/pages and decode result links
@@ -62,6 +72,12 @@ log = "0.4"
 parking_lot = "0.12"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
+# localhost MCP HTTP for BotAsk / other agents (`docask-cli serve`)
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
+http-body-util = "0.1"
+http = "1"
+bytes = "1"
 
 [target.'cfg(windows)'.dependencies]
 # docask:// setup links (HKCU\Software\Classes) — same version the autostart plugin uses
@@ -69,7 +85,8 @@ winreg = "0.56"
 # headless WebView2 render for "ค้นเว็บ": read innerText from a hidden window via ExecuteScript.
 # Versions pinned to what tauri 2.12 links, so the COM types unify with PlatformWebview::controller().
 webview2-com = "0.39"
-windows = "0.62"
+# Win32_System_Console: docask-cli UTF-8 console so Thai shows right
+windows = { version = "0.62", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 tempfile = "3"
