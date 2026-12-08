@@ -61,7 +61,7 @@ jobs:
           DOCASK_EMBED_URL: https://docask.cobie.online
         with:
           # --config merges the bundle-only overlay that ships docask-cli.exe next to DocAsk.exe
-          args: --config tauri.bundle.conf.json
+          args: --config src-tauri/tauri.bundle.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: DocAsk ${{ github.ref_name }}
           releaseBody: "ติดตั้งครั้งแรก: ดาวน์โหลด DocAsk_*_x64-setup.exe · เครื่องที่ติดตั้งแล้วจะได้รับอัปเดตในแอปอัตโนมัติ"
