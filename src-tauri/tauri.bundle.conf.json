@@ -3,8 +3,7 @@
   "bundle": {
     "resources": {
       "resources/ocr/": "resources/ocr/",
-      "resources/pdfium/": "resources/pdfium/",
-      "target/release/docask-cli.exe": "./"
+      "resources/pdfium/": "resources/pdfium/"
     }
   }
 }
