@@ -37,6 +37,14 @@ jobs:
 
       - run: npm ci
 
+      # Fetch bundle resources (OCR + pdfium) up front. tauri-build validates bundle.resources
+      # during the build script of EVERY cargo build in this crate — including the docask-cli
+      # pre-build below — so resources/ocr/ and resources/pdfium/ must already exist. Normally
+      # fetch-ocr.mjs runs as Tauri's beforeBuildCommand, but that does not fire for a plain
+      # `cargo build`, so we run it explicitly here first.
+      - name: Fetch bundle resources (OCR + pdfium)
+        run: node scripts/fetch-ocr.mjs
+
       # Build the console companion first, so target/release/docask-cli.exe exists before the
       # bundle step validates bundle.resources (tauri-build checks the paths at build-script time).
       - name: Build docask-cli (console companion)
