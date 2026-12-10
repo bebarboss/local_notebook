@@ -44,8 +44,6 @@ pub struct AppState {
     pub status: Mutex<GatewayStatus>,
     /// coding mode: in-flight "allow reading this outside file?" prompts, awaiting the user's reply
     pub pending_perms: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
-    /// docs/chat: in-flight ask_user prompts (question + optional choices)
-    pub pending_prompts: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// coding mode: outside files the user already approved, per chat (canonical paths)
     pub code_allowed: Mutex<HashMap<String, std::collections::HashSet<String>>>,
 }
@@ -73,7 +71,6 @@ impl AppState {
             streams: Mutex::new(HashMap::new()),
             status: Mutex::new(GatewayStatus { state: "unknown".into(), message: None, checked_at: 0 }),
             pending_perms: Mutex::new(HashMap::new()),
-            pending_prompts: Mutex::new(HashMap::new()),
             code_allowed: Mutex::new(HashMap::new()),
         })
     }
@@ -890,16 +887,6 @@ struct CodePermissionRequest {
     path: String,
 }
 
-/// Docs/chat mid-turn ask_user — UI shows `question` and optional `choices`; reply via `resolve_user_prompt`.
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct UserPromptRequest {
-    request_id: String,
-    chat_id: String,
-    question: String,
-    choices: Vec<String>,
-}
-
 #[tauri::command]
 pub async fn ask(app: AppHandle, state: S<'_>, req: AskRequest) -> AppResult<AskStarted> {
     let typed = req.question.trim().to_string();
@@ -1220,9 +1207,7 @@ impl AskJob {
                 self.answer(messages, sources, started).await;
                 return;
             }
-            let clarifications = self.gather_clarifications(&[]).await;
-            let mut messages = build_chat_prompt(&self.history, self.summary.as_deref(), attached.as_deref(), self.now.as_deref(), &self.question);
-            crate::clarify::apply_to_prompt(&mut messages, &clarifications);
+            let messages = build_chat_prompt(&self.history, self.summary.as_deref(), attached.as_deref(), self.now.as_deref(), &self.question);
             self.answer(messages, Vec::new(), started).await;
             return;
         }
@@ -1269,16 +1254,14 @@ impl AskJob {
 
         self.emit("chat-sources", Sources { sources: sources.clone(), search_query: self.search_query.clone() });
 
-        let clarifications = self.gather_clarifications(&sources).await;
-        // Bounded gather only after clarify — never while waiting on the user.
+        // Bounded `search_more` rounds to widen retrieval before answering.
         let mut sources = sources;
         let gather_steps = self.gather_more_docs(&svc, &mut sources).await;
         if !gather_steps.is_empty() {
             self.steps.extend(gather_steps);
             self.emit("chat-sources", Sources { sources: sources.clone(), search_query: self.search_query.clone() });
         }
-        let mut messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
-        crate::clarify::apply_to_prompt(&mut messages, &clarifications);
+        let messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
         self.answer(messages, sources, started).await;
     }
 
@@ -1860,102 +1843,6 @@ impl AskJob {
         steps
     }
 
-    /// Up to a few ask_user rounds when the model supports tool-calling; empty if not needed / cancelled.
-    async fn gather_clarifications(&self, sources: &[SourceRef]) -> Vec<(String, String)> {
-        if !self.model.tool_calling || self.token.is_cancelled() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut messages = crate::clarify::start_messages(&self.question, sources);
-        let tools = crate::clarify::tools_schema();
-        let effort = (self.model.reasoning_effort_format == "chat-completions"
-            && self.model.supports_reasoning_effort.iter().any(|e| e == &self.effort))
-            .then_some(self.effort.as_str());
-        for _ in 0..crate::clarify::MAX_ROUNDS {
-            if self.token.is_cancelled() {
-                break;
-            }
-            let reply = match llm::complete_tools(
-                &self.model.url,
-                &self.key,
-                &self.model.id,
-                effort,
-                self.model.max_output_tokens.min(1500),
-                &messages,
-                &tools,
-                crate::clarify::PER_CALL,
-            )
-            .await
-            {
-                Ok(r) => r,
-                Err(_) => break,
-            };
-            if reply.tool_calls.is_empty() {
-                break;
-            }
-            let mut asked = false;
-            for tc in reply.tool_calls {
-                if tc.name != "ask_user" {
-                    continue;
-                }
-                let (q, choices) = crate::clarify::parse_ask(&tc.arguments);
-                if q.is_empty() {
-                    continue;
-                }
-                asked = true;
-                self.emit(
-                    "chat-step",
-                    StepEvent {
-                        step: crate::agent::Step {
-                            kind: "askuser".into(),
-                            detail: q.clone(),
-                            found: choices.len(),
-                        },
-                    },
-                );
-                let answer = self.prompt_user(&q, &choices).await;
-                let answer = if answer.trim().is_empty() {
-                    "(ผู้ใช้ข้าม)".to_string()
-                } else {
-                    answer
-                };
-                out.push((q.clone(), answer.clone()));
-                let id = if tc.id.is_empty() {
-                    format!("ask-{}", uuid::Uuid::new_v4())
-                } else {
-                    tc.id
-                };
-                crate::clarify::append_round(&mut messages, &id, &q, &choices, &answer);
-            }
-            if !asked {
-                break;
-            }
-        }
-        out
-    }
-
-    /// Show ask_user in the UI; returns the chosen label / typed text, or "" on skip/cancel/timeout.
-    async fn prompt_user(&self, question: &str, choices: &[String]) -> String {
-        let request_id = format!("ask-{}", uuid::Uuid::new_v4());
-        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-        self.app.state::<AppState>().pending_prompts.lock().insert(request_id.clone(), tx);
-        let _ = self.app.emit(
-            "user-prompt-request",
-            UserPromptRequest {
-                request_id: request_id.clone(),
-                chat_id: self.chat_id.to_string(),
-                question: question.to_string(),
-                choices: choices.to_vec(),
-            },
-        );
-        let answer = tokio::select! {
-            r = rx => r.unwrap_or_default(),
-            _ = self.token.cancelled() => String::new(),
-            _ = tokio::time::sleep(Duration::from_secs(180)) => String::new(),
-        };
-        self.app.state::<AppState>().pending_prompts.lock().remove(&request_id);
-        answer
-    }
 }
 
 impl CodeAgent<'_> {
@@ -2348,15 +2235,6 @@ pub fn export_answer(content: String, format: String, dest: String) -> AppResult
 pub fn resolve_code_permission(state: S<'_>, request_id: String, allow: bool) -> AppResult<()> {
     if let Some(tx) = state.pending_perms.lock().remove(&request_id) {
         let _ = tx.send(allow);
-    }
-    Ok(())
-}
-
-/// The user's reply to an ask_user prompt (choice label or free text). Empty string = skipped.
-#[tauri::command]
-pub fn resolve_user_prompt(state: S<'_>, request_id: String, answer: String) -> AppResult<()> {
-    if let Some(tx) = state.pending_prompts.lock().remove(&request_id) {
-        let _ = tx.send(answer);
     }
     Ok(())
 }

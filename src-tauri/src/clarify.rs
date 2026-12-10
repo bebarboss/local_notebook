@@ -1,12 +1,11 @@
-//! Mid-turn "ask the user" for docs/chat: the model may call `ask_user` before answering
-//! when the question is ambiguous or needs a choice. The UI shows choices or a short text box
-//! (same pause pattern as coding file-permission prompts).
+//! "Ask the user" for docs/chat answering: the model may call `ask_user` before answering
+//! when the question is ambiguous or needs a choice. Used by the MCP/CLI surface (BotAsk),
+//! which returns the question to its caller and continues via `answer_clarify`.
 
 use crate::chats::SourceRef;
 use crate::llm::ChatMessage;
 use serde_json::{json, Value};
 
-pub const MAX_ROUNDS: usize = 3;
 pub const PER_CALL: std::time::Duration = std::time::Duration::from_secs(45);
 
 pub fn tools_schema() -> Value {
@@ -75,26 +74,6 @@ pub fn parse_ask(args: &str) -> (String, Vec<String>) {
         .unwrap_or_default();
     choices.truncate(5);
     (q, choices)
-}
-
-/// Append the assistant's tool call and the user's reply into the JSON message list.
-pub fn append_round(messages: &mut Value, tool_id: &str, question: &str, choices: &[String], answer: &str) {
-    let Some(arr) = messages.as_array_mut() else { return };
-    let args = json!({ "question": question, "choices": choices });
-    arr.push(json!({
-        "role": "assistant",
-        "content": null,
-        "tool_calls": [{
-            "id": tool_id,
-            "type": "function",
-            "function": { "name": "ask_user", "arguments": args.to_string() }
-        }]
-    }));
-    arr.push(json!({
-        "role": "tool",
-        "tool_call_id": tool_id,
-        "content": answer
-    }));
 }
 
 /// Fold Q&A clarifications into the final answer prompt as an extra user note.

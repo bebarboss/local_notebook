@@ -721,7 +721,6 @@ export function createMockBackend(): Backend {
     undoCodeChanges: async () => ({ restored: 1, deleted: 1 }),
     exportAnswer: async (_content, format, suggestedName) => `D:\\Downloads\\${suggestedName}.${format}`,
     resolveCodePermission: async () => {},
-    resolveUserPrompt: async () => {},
     openProjectFolder: async () => {},
     openInEditor: async () => {},
     pickZip: async () => "C:\\Users\\me\\Downloads\\DocAsk-HR-นโยบาย.zip",

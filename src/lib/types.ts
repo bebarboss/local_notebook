@@ -560,14 +560,6 @@ export interface CodePermissionRequest {
   path: string;
 }
 
-/** docs/chat ask_user mid-turn — choices empty means free-text reply */
-export interface UserPromptRequest {
-  requestId: string;
-  chatId: string;
-  question: string;
-  choices: string[];
-}
-
 export interface AppInfo {
   version: string;
   dataDir: string;

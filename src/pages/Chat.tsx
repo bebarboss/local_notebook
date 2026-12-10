@@ -217,7 +217,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
                 onRetry={(q) => send(q)}
                 onSaveKnowledge={docsMode && chat && !(stream && !stream.error) ? (id) => setKnowledgeUpto(id) : undefined}
                 onResolvePermission={stream?.permission ? (allow) => app.answerPermission(chatId, stream.permission!.requestId, allow) : undefined}
-                onResolvePrompt={stream?.userPrompt ? (answer) => app.answerPrompt(chatId, stream.userPrompt!.requestId, answer) : undefined}
               />
             )}
             {stream?.error && (

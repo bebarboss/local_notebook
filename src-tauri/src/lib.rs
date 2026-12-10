@@ -210,7 +210,6 @@ pub fn run() {
             commands::open_url,
             commands::undo_code_changes,
             commands::resolve_code_permission,
-            commands::resolve_user_prompt,
             commands::export_answer,
             commands::open_project_folder,
             commands::open_in_editor,

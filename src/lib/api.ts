@@ -17,7 +17,6 @@ import type {
   ChatChanges,
   ChatPlan,
   CodePermissionRequest,
-  UserPromptRequest,
   ChatDone,
   ChatSources,
   ChatStep,
@@ -69,8 +68,6 @@ export interface EventMap {
   "chat-plan": ChatPlan;
   /** the coding agent asks to read a file outside the project folder */
   "code-permission-request": CodePermissionRequest;
-  /** docs/chat: model asks the user a clarifying question or choice */
-  "user-prompt-request": UserPromptRequest;
   "chat-done": ChatDone;
   "chat-error": { requestId: string; chatId: string; error: AppError };
   "index-progress": IndexProgress;
@@ -179,7 +176,6 @@ export interface Backend {
   undoCodeChanges(chatId: string, messageId: number): Promise<UndoResult>;
   /** answer an "allow reading this outside file?" prompt from the coding agent */
   resolveCodePermission(requestId: string, allow: boolean): Promise<void>;
-  resolveUserPrompt(requestId: string, answer: string): Promise<void>;
   /** open the coding project folder in the OS file manager */
   openProjectFolder(path: string): Promise<void>;
   /** open the coding project folder in VS Code (needs the `code` command on PATH) */
@@ -332,7 +328,6 @@ function createTauriBackend(): Backend {
     },
     undoCodeChanges: (chatId, messageId) => call("undo_code_changes", { chatId, messageId }),
     resolveCodePermission: (requestId, allow) => call("resolve_code_permission", { requestId, allow }),
-    resolveUserPrompt: (requestId, answer) => call("resolve_user_prompt", { requestId, answer }),
     openProjectFolder: (path) => call("open_project_folder", { path }),
     openInEditor: (path) => call("open_in_editor", { path }),
     stop: (requestId) => call("stop_generation", { requestId }),

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./lib/api";
-import type { AgentStep, AskRequest, CodeChange, CodePermissionRequest, GatewayStatus, Message, ModelConfig, PlanStep, Service, ServiceStats, Settings, Source, UserPromptRequest } from "./lib/types";
+import type { AgentStep, AskRequest, CodeChange, CodePermissionRequest, GatewayStatus, Message, ModelConfig, PlanStep, Service, ServiceStats, Settings, Source } from "./lib/types";
 
 export type Page =
   | { name: "chat"; chatId: string; initial?: AskRequest }
@@ -29,8 +29,6 @@ export interface Live {
   plan?: PlanStep[];
   /** a pending "allow reading this outside file?" prompt for this chat */
   permission?: CodePermissionRequest | null;
-  /** docs/chat ask_user prompt awaiting the user's choice or typed reply */
-  userPrompt?: UserPromptRequest | null;
   error: string | null;
   /** the saved assistant message, set once the turn finishes */
   done?: Message;
@@ -65,8 +63,6 @@ interface Ctx {
   clearLive: (chatId: string) => void;
   /** answer an "allow reading this outside file?" prompt from the coding agent */
   answerPermission: (chatId: string, requestId: string, allow: boolean) => void;
-  /** answer an ask_user prompt (empty answer = skip) */
-  answerPrompt: (chatId: string, requestId: string, answer: string) => void;
   toast: (msg: string) => void;
   reload: () => Promise<void>;
 }
@@ -135,10 +131,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const answerPermission = useCallback((chatId: string, requestId: string, allow: boolean) => {
     api.resolveCodePermission(requestId, allow).catch(() => {});
     setLive((prev) => { const cur = prev[chatId]; return cur ? { ...prev, [chatId]: { ...cur, permission: null } } : prev; });
-  }, []);
-  const answerPrompt = useCallback((chatId: string, requestId: string, answer: string) => {
-    api.resolveUserPrompt(requestId, answer).catch(() => {});
-    setLive((prev) => { const cur = prev[chatId]; return cur ? { ...prev, [chatId]: { ...cur, userPrompt: null } } : prev; });
   }, []);
 
   const refreshServices = useCallback(async () => {
@@ -220,9 +212,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       api.on("code-permission-request", (p) =>
         setLive((prev) => { const cur = prev[p.chatId]; return cur && !cur.done ? { ...prev, [p.chatId]: { ...cur, permission: p } } : prev; }),
       ),
-      api.on("user-prompt-request", (p) =>
-        setLive((prev) => { const cur = prev[p.chatId]; return cur && !cur.done ? { ...prev, [p.chatId]: { ...cur, userPrompt: p } } : prev; }),
-      ),
       api.on("chat-delta", (p) => patch(p.chatId, p.requestId, (s) => ({ ...s, content: s.content + p.delta }))),
       api.on("chat-done", (p) => { patch(p.chatId, p.requestId, (s) => ({ ...s, done: p.message, error: null })); setChatsVersion((v) => v + 1); }),
       api.on("chat-error", (p) => {
@@ -264,9 +253,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       ready, loadError, settings, updateSettings, services, stats, refreshServices, models, refreshModels,
       gateway, recheckGateway, page, go: setPage, appMode, setAppMode, activeServiceId, setActiveServiceId,
-      chatsVersion, bumpChats: () => setChatsVersion((v) => v + 1), live, startLive, failLive, clearLive, answerPermission, answerPrompt, toast, reload,
+      chatsVersion, bumpChats: () => setChatsVersion((v) => v + 1), live, startLive, failLive, clearLive, answerPermission, toast, reload,
     }),
-    [ready, loadError, settings, updateSettings, services, stats, refreshServices, models, refreshModels, gateway, recheckGateway, page, appMode, setAppMode, activeServiceId, chatsVersion, live, startLive, failLive, clearLive, answerPermission, answerPrompt, toast, reload],
+    [ready, loadError, settings, updateSettings, services, stats, refreshServices, models, refreshModels, gateway, recheckGateway, page, appMode, setAppMode, activeServiceId, chatsVersion, live, startLive, failLive, clearLive, answerPermission, toast, reload],
   );
 
   return (
