@@ -141,6 +141,10 @@
 /* ---------- base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+::-webkit-scrollbar-corner { background: transparent; }
 body {
   margin: 0;
   background: var(--bg);
@@ -252,6 +256,11 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--code); col
 .nav-item.open { background: var(--user-bubble); color: var(--text); }
 .nav-new { min-height: 40px; font-size: 14px; font-weight: 600; color: var(--text); }
 .nav-new .plus { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; }
+/* only the services + chats scroll: the top buttons and the user/settings row always stay in view.
+   The gutter is reserved in the sidebar's own padding, so nothing shifts when the scrollbar appears. */
+.sidebar > * { flex-shrink: 0; }
+.sidebar > .side-scroll { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-gutter: stable; margin-right: -8px; }
+.side-scroll > * { flex-shrink: 0; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .side-foot { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid var(--border); }
 /* compact Key-usage chip above the profile (Sidebar KeyUsageWidget) */
@@ -259,6 +268,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--code); col
 .usage-chip:hover { border-color: var(--accent, #3B6FE0); }
 .usage-chip + .side-foot { margin-top: 0; }
 .usage-chip-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.usage-chip-top > span { white-space: nowrap; }
 .usage-chip-val { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .usage-bar { height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .usage-bar > div { height: 100%; background: var(--accent, #3B6FE0); border-radius: 3px; }

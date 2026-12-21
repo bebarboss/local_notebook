@@ -123,7 +123,6 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
           {codeMode ? "เริ่มเขียนโค้ดใหม่" : "เริ่มคุยใหม่"}
         </button>
       ) : (
-        <>
           <button
             className={`nav-item nav-new${page.name === "newchat" ? " selected" : ""}`}
             onClick={nav(() => go({ name: "newchat" }))}
@@ -131,7 +130,11 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
             <span className="plus" aria-hidden="true"><Plus size={14} strokeWidth={2.4} /></span>
             {th.newChat}
           </button>
+      )}
 
+      <div className="side-scroll">
+      {!floating && (
+        <>
           <div className="side-head">
             <span>{th.service}</span>
             <button className="link-btn" onClick={nav(() => go({ name: "services" }))}>{th.manage}</button>
@@ -177,6 +180,8 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
         </>
       )}
 
+      </div>
+
       <KeyUsageWidget />
 
       <div className="side-foot">
@@ -211,6 +216,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   );
 }
 
+/** The chat list scrolls, so the menu of the last visible row would open out of sight. */
+const showMenu = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 function ChatRow({ chat, general, open, onOpen, onRename, onDelete, onKnowledge }: { chat: Chat; general?: boolean; open: boolean; onOpen: () => void; onRename: () => void; onDelete: () => void; onKnowledge: () => void }) {
   const pop = usePopover();
   return (
@@ -222,7 +230,7 @@ function ChatRow({ chat, general, open, onOpen, onRename, onDelete, onKnowledge 
         <MoreHorizontal size={16} strokeWidth={1.8} />
       </button>
       {pop.open && (
-        <div className="popover" role="menu" style={{ right: 0, top: 36 }}>
+        <div className="popover" role="menu" style={{ right: 0, top: 36 }} ref={showMenu}>
           <button role="menuitem" className="menu-item" onClick={() => { pop.setOpen(false); onRename(); }}><Pencil size={14} strokeWidth={1.8} aria-hidden="true" />{th.rename}</button>
           {!general && <button role="menuitem" className="menu-item" onClick={() => { pop.setOpen(false); onKnowledge(); }}><BookMarked size={14} strokeWidth={1.8} aria-hidden="true" />บันทึกเป็นความรู้…</button>}
           <button role="menuitem" className="menu-item danger" onClick={() => { pop.setOpen(false); onDelete(); }}><Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />{th.delete}</button>
