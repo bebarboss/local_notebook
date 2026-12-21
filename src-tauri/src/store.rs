@@ -255,6 +255,79 @@ impl SqliteStore {
         Ok(out)
     }
 
+    /// (id, path, chunk count) of the documents inside these folders.
+    pub fn documents_under(&self, folders: &[String]) -> AppResult<Vec<(i64, String, i64)>> {
+        let roots: Vec<String> = folders.iter().map(|f| format!("{}\\", f.trim_end_matches(['\\', '/']).to_lowercase())).collect();
+        let mut st = self.conn.prepare("SELECT id, path, chunk_count FROM documents ORDER BY path COLLATE NOCASE")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            let d = r?;
+            let path = d.1.to_lowercase();
+            if roots.iter().any(|root| path.starts_with(root.as_str())) {
+                out.push(d);
+            }
+        }
+        Ok(out)
+    }
+
+    /// A document's text from its start, up to `cap` characters.
+    pub fn head_text(&self, doc_path: &str, cap: usize) -> AppResult<String> {
+        let mut st = self.conn.prepare("SELECT c.text FROM chunks c JOIN documents d ON d.id=c.doc_id WHERE d.path=?1 ORDER BY c.ord")?;
+        let rows = st.query_map([doc_path], |r| r.get::<_, String>(0))?;
+        let (mut out, mut n) = (String::new(), 0);
+        for r in rows {
+            if n > 0 {
+                out.push('\n');
+            }
+            let t = r?;
+            out.extend(t.chars().take(cap - n));
+            n += t.chars().count();
+            if n >= cap {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The best passage of each of these documents, closest first.
+    pub fn search_documents(&mut self, query: &[f32], doc_ids: &[i64], n: usize, threshold: f32) -> AppResult<Vec<Hit>> {
+        self.load_cache()?;
+        let wanted: std::collections::HashSet<i64> = doc_ids.iter().copied().collect();
+        let mut doc_of = std::collections::HashMap::new();
+        {
+            let mut st = self.conn.prepare("SELECT id, doc_id FROM chunks")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            for r in rows {
+                let (id, doc) = r?;
+                if wanted.contains(&doc) {
+                    doc_of.insert(id, doc);
+                }
+            }
+        }
+        let mut best: std::collections::HashMap<i64, (i64, f32)> = std::collections::HashMap::new();
+        for (id, v) in self.cache.as_ref().expect("cache loaded") {
+            let Some(doc) = doc_of.get(id) else { continue };
+            if v.len() != query.len() {
+                continue;
+            }
+            let s = crate::search::dot(query, v);
+            if s >= threshold && best.get(doc).is_none_or(|b| s > b.1) {
+                best.insert(*doc, (*id, s));
+            }
+        }
+        let mut order: Vec<(i64, f32)> = best.into_values().collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut hits = Vec::new();
+        for (id, score) in order.into_iter().take(n) {
+            if let Some(mut h) = self.get_chunk(id)? {
+                h.score = score;
+                hits.push(h);
+            }
+        }
+        Ok(hits)
+    }
+
     pub fn get_chunk(&self, chunk_id: i64) -> AppResult<Option<Hit>> {
         Ok(self
             .conn

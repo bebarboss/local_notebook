@@ -1653,6 +1653,22 @@ pub(crate) async fn retrieve(cx: &Catalog<'_>, notify: &(dyn Fn(String) + Sync),
         rr.retain(|_| { j += 1; keep[j - 1] });
     }
 
+    // data questions: the service's SQL folder gets a round and places of its own
+    for (s, h) in sql_round(cx, &targets, queries, &hits, threshold).await {
+        if h.chunk_id == -1 {
+            // the whole description replaces loose passages of the same file
+            let keep: Vec<bool> = hits.iter().map(|(hs, x)| hs.id != s.id || x.doc_path != h.doc_path).collect();
+            let mut k = keep.iter();
+            hits.retain(|_| *k.next().unwrap_or(&true));
+            let mut k = keep.iter();
+            rr.retain(|_| *k.next().unwrap_or(&true));
+        } else if hits.iter().any(|(hs, x)| hs.id == s.id && x.doc_path == h.doc_path && x.ord == h.ord) {
+            continue;
+        }
+        hits.push((s, h));
+        rr.push(None);
+    }
+
     Ok(hits
         .into_iter()
         .zip(rr)
@@ -1673,6 +1689,50 @@ pub(crate) async fn retrieve(cx: &Catalog<'_>, notify: &(dyn Fn(String) + Sync),
             text: h.text,
         })
         .collect())
+}
+
+/// Passages from the `SQL` folders of `targets` (see `sql_lane`). An extra: every failure only
+/// means the answer is built from the normal search.
+async fn sql_round(cx: &Catalog<'_>, targets: &[Service], queries: &[String], hits: &[(Service, crate::store::Hit)], threshold: f32) -> Vec<(Service, crate::store::Hit)> {
+    let text = queries.join("\n");
+    if !crate::sql_lane::wants_sql(&text) {
+        return Vec::new();
+    }
+    let with_sql: Vec<(&Service, Vec<String>)> = targets
+        .iter()
+        .map(|s| (s, crate::sql_lane::folders(s)))
+        .filter(|(s, f)| !f.is_empty() && has_local_index(cx.stores, std::slice::from_ref(*s)))
+        .collect();
+    let mut out = Vec::new();
+    // a team member without the folder: the files come from the team server
+    for s in targets.iter().filter(|s| s.shared && !with_sql.iter().any(|(w, _)| w.id == s.id)) {
+        match crate::team::sql_files(&s.id, &text).await {
+            Ok(found) => out.extend(found.into_iter().map(|h| (s.clone(), h))),
+            Err(e) => log::warn!("sql folder on the server skipped: {}", e.code),
+        }
+    }
+    if with_sql.is_empty() {
+        return out;
+    }
+    let vector = match Source::parse(&cx.settings.embedding_model) {
+        Ok(src) => match cx.embedder.clone().embed_query_from(src, queries[0].clone()).await {
+            Ok((v, _)) => Some(v),
+            Err(e) => {
+                log::warn!("sql folder: question not embedded ({})", e.code);
+                None
+            }
+        },
+        Err(_) => None,
+    };
+    for (s, folders) in with_sql {
+        let have: Vec<String> = hits.iter().filter(|(hs, _)| hs.id == s.id).map(|(_, h)| h.doc_path.clone()).collect();
+        let found = cx.stores.get(&s.id).and_then(|st| crate::sql_lane::search(&mut st.lock(), &folders, &text, vector.as_deref(), &have, threshold));
+        match found {
+            Ok(hits) => out.extend(hits.into_iter().map(|h| (s.clone(), h))),
+            Err(e) => log::warn!("sql folder skipped: {}", e.code),
+        }
+    }
+    out
 }
 
 /// Backend for the web-research loop: a Gateway tool round plus the DuckDuckGo tools.

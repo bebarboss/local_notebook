@@ -594,6 +594,37 @@ pub async fn neighbours(service_id: &str, doc_path: &str, ords: &[i64]) -> AppRe
     Ok(got.into_iter().map(|c| (c.ord, c.text)).collect())
 }
 
+/// The `SQL` folder files a question must get (see `sql_lane`), for a PC that does not have the
+/// folder: read from the team server with the service's own key. The file list is kept for a few
+/// minutes, so a row of questions asks for it once.
+pub async fn sql_files(service_id: &str, question: &str) -> AppResult<Vec<Hit>> {
+    static LISTS: parking_lot::Mutex<Option<HashMap<String, (std::time::Instant, Vec<String>)>>> = parking_lot::Mutex::new(None);
+    const KEEP: Duration = Duration::from_secs(300);
+    let kept = LISTS.lock().as_ref().and_then(|m| m.get(service_id)).filter(|(t, _)| t.elapsed() < KEEP).map(|(_, l)| l.clone());
+    let paths = match kept {
+        Some(l) => l,
+        None => {
+            let cred = credential_for(service_id)?;
+            let docs: Vec<RemoteDoc> = api_as(&cred, Method::GET, &format!("/v1/services/{service_id}/documents"), None, SHORT).await?;
+            let l: Vec<String> = docs.into_iter().filter(|d| d.status == "ready" && !d.hidden && crate::sql_lane::in_sql_folder(&d.path)).map(|d| d.path).collect();
+            LISTS.lock().get_or_insert_with(HashMap::new).insert(service_id.to_string(), (std::time::Instant::now(), l.clone()));
+            l
+        }
+    };
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    for path in crate::sql_lane::must_have(question, &refs) {
+        // the server returns at most 10 chunks at a time: enough for NAMED_CAP
+        let mut chunks = neighbours(service_id, &path, &(0..10).collect::<Vec<i64>>()).await?;
+        chunks.sort_by_key(|(ord, _)| *ord);
+        let text: String = chunks.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n").chars().take(crate::sql_lane::NAMED_CAP).collect();
+        if !text.is_empty() {
+            out.push(crate::sql_lane::whole_file(&path, text));
+        }
+    }
+    Ok(out)
+}
+
 /// Sync in the background and tell the UI ("team-sync"); after indexing and from the button.
 pub fn spawn_sync(app: &AppHandle, service_ids: Vec<String>) {
     let app = app.clone();
