@@ -1,6 +1,6 @@
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Code2, ExternalLink, FolderOpen, Globe, Paperclip, Plus, Square, X } from "lucide-react";
-import type { Effort, ModelConfig, Service } from "../lib/types";
+import { ArrowUp, Code2, Database as DbIcon, ExternalLink, FolderOpen, Globe, Paperclip, Plus, Square, X } from "lucide-react";
+import type { Database, Effort, ModelConfig, Service } from "../lib/types";
 import { th } from "../i18n/th";
 import { ModelPicker } from "./ModelPicker";
 
@@ -8,7 +8,7 @@ const baseName = (p: string) => p.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ||
 
 export function Composer({
   service, docsMode = true, models, model, effort, onModelChange, allServices, onToggleAll, onSend, onStop, onAddDocs, onPickFiles, onSavePastedImage, web, onToggleWeb,
-  code, onToggleCode, projectDir, onPickProjectDir, onOpenProject,
+  code, onToggleCode, projectDir, onPickProjectDir, onOpenProject, databases, databaseId, onDatabaseChange,
   streaming, sendBlockedReason, placeholder, hint, autoFocus, lockedScope,
 }: {
   service: Service | null;
@@ -41,6 +41,11 @@ export function Composer({
   onPickProjectDir?: () => void;
   /** general chat: open the chosen project folder in the file manager ("folder") or VS Code ("editor") */
   onOpenProject?: (target: "folder" | "editor") => void;
+  /** docs chat: real databases of this service; the picker shows only when there are any */
+  databases?: Database[];
+  /** the chosen one, null = off */
+  databaseId?: string | null;
+  onDatabaseChange?: (id: string | null) => void;
   streaming: boolean;
   /** when set, typing works but sending is blocked (e.g. gateway down) */
   sendBlockedReason: string | null;
@@ -204,6 +209,15 @@ export function Composer({
               <span className="swatch" style={{ width: 8, height: 8, borderRadius: 2, background: allServices ? "var(--accent)" : service?.color ?? "var(--disabled)" }} aria-hidden="true" />
               {service ? (allServices ? th.searchAll : th.searchIn(service.code)) : "ค้นใน: ยังไม่ได้เลือก"}
             </button>
+          )}
+          {docsMode && !!databases?.length && onDatabaseChange && (
+            <label className="scope-btn" data-on={!!databaseId} title="ให้ AI เขียน SQL สำหรับฐานข้อมูลนี้ และมีปุ่มรันใต้ SQL (คุณเป็นคนรันเอง)">
+              <DbIcon size={14} strokeWidth={2} aria-hidden="true" />
+              <select aria-label="ข้อมูลจริง" value={databaseId ?? ""} onChange={(e) => onDatabaseChange(e.target.value || null)}>
+                <option value="">ข้อมูลจริง: ปิด</option>
+                {databases.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
           )}
           <span className="spacer" />
           <ModelPicker models={models} model={model} effort={effort} onChange={onModelChange} disabled={disabled} />

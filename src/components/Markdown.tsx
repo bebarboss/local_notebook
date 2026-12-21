@@ -5,6 +5,7 @@ import { Check, Copy } from "lucide-react";
 import type { Source } from "../lib/types";
 import { CitationChip } from "./CitationChip";
 import { BlockImages } from "./SourceImages";
+import { QueryRun } from "./QueryRun";
 
 // SQL keywords (upper-case) lit up in a code block. Not exhaustive — enough for the SELECT/DDL/DML
 // and PeopleSoft-style queries that show up in answers; anything not here stays plain text.
@@ -50,6 +51,7 @@ function CodeBlock({ text, lang }: { text: string; lang?: string }) {
   const [copied, setCopied] = useState(false);
   const isSql = lang === "sql" || (!lang && SQL_HINT.test(text));
   return (
+    <>
     <div className="code-block">
       <button
         className="icon-btn code-copy"
@@ -67,6 +69,8 @@ function CodeBlock({ text, lang }: { text: string; lang?: string }) {
       </button>
       <pre><code className={isSql ? "lang-sql" : undefined}>{isSql ? highlightSql(text) : text}</code></pre>
     </div>
+    {isSql && <QueryRun sql={text} />}
+    </>
   );
 }
 

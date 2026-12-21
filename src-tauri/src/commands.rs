@@ -537,7 +537,32 @@ pub fn delete_service(state: S<'_>, id: String, delete_chats: bool) -> AppResult
     if delete_chats {
         state.chats.lock().delete_by_service(&id)?;
     }
-    Ok(())
+    crate::databases::forget(&id)
+}
+
+// ------------------------------------------------------------------ real databases (databases.rs)
+
+#[tauri::command]
+pub fn get_service_databases(service_id: String) -> AppResult<crate::databases::ServiceDatabases> {
+    crate::databases::get(&service_id)
+}
+
+#[tauri::command]
+pub fn save_service_databases(state: S<'_>, service_id: String, data: crate::databases::ServiceDatabases) -> AppResult<crate::databases::ServiceDatabases> {
+    state.services.lock().get(&service_id)?;
+    crate::databases::save(&service_id, data)
+}
+
+/// Check a query and return the text the user may run (read-only, with a row limit).
+#[tauri::command]
+pub fn prepare_query(service_id: String, database_id: String, sql: String) -> AppResult<String> {
+    crate::databases::prepare(&service_id, &database_id, &sql)
+}
+
+#[tauri::command]
+pub fn parse_query_result(service_id: String, database_id: String, text: String) -> AppResult<crate::databases::Table> {
+    let d = crate::databases::usable(&service_id, &database_id)?;
+    crate::databases::parse_result(&text, d.max_rows as usize)
 }
 
 #[tauri::command]
@@ -801,6 +826,12 @@ pub struct AskRequest {
     /// the project folder the coding agent may read/edit (required when `code` is on).
     #[serde(default)]
     pub project_dir: Option<String>,
+    /// docs chat only: the database ("ข้อมูลจริง") the answer's SQL should be written for
+    #[serde(default)]
+    pub database_id: Option<String>,
+    /// docs chat only: a result the user brought back, to be explained instead of searching documents
+    #[serde(default)]
+    pub query_result: Option<crate::databases::QueryResult>,
 }
 
 #[derive(Serialize)]
@@ -884,6 +915,19 @@ pub async fn ask(app: AppHandle, state: S<'_>, req: AskRequest) -> AppResult<Ask
         .cloned()
         .ok_or_else(|| AppError::new("no_model", "ไม่พบโมเดลนี้หรือถูกปิดไว้ — ตรวจในหมวดโมเดล"))?;
     let turns = state.settings.lock().history_turns;
+    // before anything is saved: a database switched off or removed since is refused here
+    let database = match req.query_result.as_ref().map(|r| r.database_id.as_str()).or(req.database_id.as_deref()) {
+        Some(db_id) => {
+            // an existing chat's own service counts, not what the frontend sent
+            let sid = match &req.chat_id {
+                Some(id) => state.chats.lock().get_chat(id)?.service_id,
+                None => req.service_id.clone(),
+            }
+            .ok_or_else(|| AppError::new("invalid", "แชตนี้ไม่มี service"))?;
+            Some(crate::databases::usable(&sid, db_id)?)
+        }
+        None => None,
+    };
 
     let (chat, history, summary, previous, user_message) = {
         let db = state.chats.lock();
@@ -954,7 +998,7 @@ pub async fn ask(app: AppHandle, state: S<'_>, req: AskRequest) -> AppResult<Ask
     let web = chat.mode == "chat" && req.web && model.tool_calling;
     // extra commands the coding agent may run, beyond the ones auto-detected from the project
     let code_commands = if code { state.settings.lock().code_commands.clone() } else { Vec::new() };
-    let job = AskJob { app: app.clone(), request_id: request_id.clone(), chat_id: chat.id.clone(), svc, docs, model, effort: req.effort, all: req.all_services, question, history, summary, turns, previous, search_query: None, steps: Vec::new(), attachments, from_attachment, now, web, code, project_dir, code_commands, changes: None, plan: Vec::new(), key, token };
+    let job = AskJob { app: app.clone(), request_id: request_id.clone(), chat_id: chat.id.clone(), svc, docs, model, effort: req.effort, all: req.all_services, question, history, summary, turns, previous, database, query_result: req.query_result, search_query: None, steps: Vec::new(), attachments, from_attachment, now, web, code, project_dir, code_commands, changes: None, plan: Vec::new(), key, token };
     tauri::async_runtime::spawn(job.run());
 
     Ok(AskStarted { request_id, chat_id: chat.id, user_message })
@@ -985,6 +1029,9 @@ struct AskJob {
     turns: u32,
     /// the last good answer and its sources, for follow-up questions
     previous: Option<(String, Vec<SourceRef>)>,
+    /// the real database this question is about, and a result brought back from it
+    database: Option<crate::databases::Database>,
+    query_result: Option<crate::databases::QueryResult>,
     search_query: Option<String>,
     /// the web-research / coding loop's live activity, saved with the answer
     steps: Vec<crate::agent::Step>,
@@ -1193,6 +1240,14 @@ impl AskJob {
         // docs chat from here on — a service is guaranteed to be present
         let svc = self.svc.clone().expect("docs chat has a service");
 
+        // a result the user brought back: explain it, no document search. The rows go into this one
+        // prompt only — the chat keeps the question and the answer.
+        if let (Some(d), Some(r)) = (&self.database, &self.query_result) {
+            let messages = crate::databases::result_prompt(d, r, &self.question, self.now.as_deref());
+            self.answer(messages, Vec::new(), started).await;
+            return;
+        }
+
         // a follow-up ("แล้วตรวจยังไง") is searched as a standalone query, together with the
         // passages the previous answer cited; the answer still uses the user's own words
         let mut queries = vec![self.question.clone()];
@@ -1239,7 +1294,10 @@ impl AskJob {
             self.steps.extend(gather_steps);
             self.emit("chat-sources", Sources { sources: sources.clone(), search_query: self.search_query.clone() });
         }
-        let messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
+        let mut messages = build_prompt(&svc, &sources, &self.history, self.summary.as_deref(), &self.question, self.all, self.now.as_deref(), attached.as_deref());
+        if let (Some(d), Some(system)) = (&self.database, messages.first_mut()) {
+            system.content.push_str(&crate::databases::prompt_note(d));
+        }
         self.answer(messages, sources, started).await;
     }
 
@@ -2963,7 +3021,7 @@ pub fn wipe_all_data(state: S<'_>) -> AppResult<()> {
             let _ = std::fs::remove_dir_all(p);
         }
     }
-    for f in ["settings.json", "gateway.json", "models.json", "services.json", "embedding.json"] {
+    for f in ["settings.json", "gateway.json", "models.json", "services.json", "embedding.json", "databases.json"] {
         let _ = std::fs::remove_file(dir.join(f));
     }
     *state.settings.lock() = Settings::default();

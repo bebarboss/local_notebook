@@ -621,3 +621,19 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--code); col
 .note-card[data-off] { opacity: .55; }
 .cite.note { background: var(--ok-bg); color: var(--ok-text); display: inline-flex; align-items: center; gap: 3px; }
 .ctx-menu { position: fixed; }
+
+/* ---------- real databases (QueryRun.tsx, DatabasesPanel.tsx) ---------- */
+.db-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.scope-btn[data-on="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.scope-btn select { border: 0; background: transparent; color: inherit; font: inherit; max-width: 170px; cursor: pointer; }
+.scope-btn select option { color: var(--text); background: var(--surface); }
+.query-open { margin: -4px 0 12px; font-size: 13px; }
+.query-panel { display: flex; flex-direction: column; gap: 12px; margin: 0 0 14px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 13.5px; }
+.query-panel > .btn { align-self: flex-start; }
+.query-panel .textarea.mono { font-family: var(--mono); font-size: 12.5px; }
+.query-panel pre { margin: 0; max-height: 220px; overflow: auto; }
+.query-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.query-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.query-step > .btn { align-self: flex-start; }
+.query-table { max-height: 360px; overflow: auto; margin: 0; }
+.query-table th { position: sticky; top: 0; }

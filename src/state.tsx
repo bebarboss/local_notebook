@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./lib/api";
-import type { AgentStep, AskRequest, CodeChange, CodePermissionRequest, GatewayStatus, Message, ModelConfig, PlanStep, Service, ServiceStats, Settings, Source } from "./lib/types";
+import type { AgentStep, AskRequest, CodeChange, CodePermissionRequest, Database, GatewayStatus, Message, ModelConfig, PlanStep, Service, ServiceStats, Settings, Source } from "./lib/types";
 
 export type Page =
   | { name: "chat"; chatId: string; initial?: AskRequest }
@@ -309,6 +309,19 @@ export function timeAgo(ms: number | null): string {
   if (d < 86400) return `${Math.floor(d / 3600)} ชม. ที่แล้ว`;
   if (d < 172800) return "เมื่อวาน";
   return `${Math.floor(d / 86400)} วันที่แล้ว`;
+}
+
+/** The real databases a service may use now (none while switched off). */
+export function useDatabases(serviceId: string | null): Database[] {
+  const [items, setItems] = useState<Database[]>([]);
+  const { services } = useApp(); // saving a service refreshes this list, and with it the databases
+  useEffect(() => {
+    let live = true;
+    setItems((cur) => (cur.length ? [] : cur));
+    if (serviceId) api.serviceDatabases(serviceId).then((d) => { if (live) setItems(d.enabled ? d.items : []); }).catch(() => {});
+    return () => { live = false; };
+  }, [serviceId, services]);
+  return items;
 }
 
 export function visibleModels(models: ModelConfig[]): ModelConfig[] {
