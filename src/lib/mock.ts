@@ -19,7 +19,19 @@ import type {
   Source,
   TestResult,
 } from "./types";
-import { defaultModels, DEFAULT_GATEWAY_URL, errorText } from "./gateway";
+import { errorText } from "./gateway";
+
+const MOCK_GATEWAY_URL = "https://gateway.example.com";
+const MOCK_IDS = ["godev1", "godev2", "godev3", "gothink1", "gothink2", "gothink3", "text-embedding-3-small"];
+/** What the backend builds from the provider's model list: known models keep their switch. */
+function loadedModels(baseUrl: string, current: ModelConfig[]): ModelConfig[] {
+  const listed = MOCK_IDS.map((id) => current.find((m) => m.id === id) ?? {
+    id, name: id, url: `${baseUrl}/v1/chat/completions`, toolCalling: true, vision: false, thinking: true,
+    contextWindow: 1_000_000, maxOutputTokens: 64_000, supportsReasoningEffort: ["low", "medium", "high"] as ModelConfig["supportsReasoningEffort"],
+    reasoningEffortFormat: "chat-completions", enabled: !id.includes("embed"), hidden: false,
+  });
+  return [...listed, ...current.filter((m) => m.manual && !MOCK_IDS.includes(m.id))];
+}
 
 const now = () => Date.now();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -114,12 +126,12 @@ export function createMockBackend(): Backend {
   let gateway: GatewayInfo = {
     provider: "gosoft",
     groupName: "Gosoft Agent Gateway", displayName: "Gosoft Agent Gateway",
-    url: DEFAULT_GATEWAY_URL, defaultUrl: DEFAULT_GATEWAY_URL, apiType: "Chat Completions",
+    url: MOCK_GATEWAY_URL, apiType: "Chat Completions",
     hasKey: true, keyLast4: "x7Kp", lastTestAt: t0 - 3e6, lastTestPassed: 5, lastTestTotal: 6,
     usageSupported: true,
   };
   const providers = [
-    { id: "gosoft" as const, name: "Gosoft Agent Gateway", summary: "Virtual Key จาก Admin · ใช้ผ่าน VPN บริษัท (ค่าเริ่มต้น DocAsk)", defaultUrl: DEFAULT_GATEWAY_URL, urlLocked: true },
+    { id: "gosoft" as const, name: "Gosoft Agent Gateway", summary: "ใส่ Gateway URL และ Virtual Key ที่ได้จาก Admin · ใช้ผ่าน VPN บริษัท", defaultUrl: "", urlLocked: false },
     { id: "openai" as const, name: "OpenAI", summary: "ใช้ OpenAI API key (ไม่มี ChatGPT plan sign-in)", defaultUrl: "https://api.openai.com", urlLocked: true },
     { id: "anthropic" as const, name: "Anthropic", summary: "เข้าสู่ระบบด้วย Claude plan หรือใส่ Anthropic API key", defaultUrl: "https://api.anthropic.com", urlLocked: true },
     { id: "google" as const, name: "Google Gemini", summary: "ใช้ Google AI Studio key สำหรับ Gemini API", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", urlLocked: true },
@@ -129,7 +141,7 @@ export function createMockBackend(): Backend {
     { id: "privatemode" as const, name: "Privatemode", summary: "ใช้ Privatemode API key สำหรับโมเดลบน confidential computing", defaultUrl: "https://proxyless-api.privatemode.ai", urlLocked: true },
     { id: "openai-compatible" as const, name: "Any OpenAI-compatible endpoint", summary: "Azure, Bedrock, Mistral, DeepSeek, Ollama, vLLM หรือ endpoint ของคุณ", defaultUrl: "https://", urlLocked: false },
   ];
-  let models: ModelConfig[] = defaultModels(gateway.url).map((m) => (m.id === "gothink3" ? { ...m, hidden: true } : m));
+  let models: ModelConfig[] = loadedModels(gateway.url, []).map((m) => (m.id === "gothink3" ? { ...m, hidden: true } : m));
   let status: GatewayStatus = { state: "ok", message: null, checkedAt: now() };
   let localBgeM3 = false;
   let pendingLink: { url: string; token: string } | null = null;
@@ -203,6 +215,7 @@ export function createMockBackend(): Backend {
     getGateway: async () => clone(gateway),
     setProvider: async (provider, url) => {
       const p = providers.find((x) => x.id === provider) ?? providers[0];
+      const changed = p.id !== gateway.provider || (url?.trim() || p.defaultUrl).replace(/\/+$/, "") !== gateway.url;
       const nextUrl = (url?.trim() || p.defaultUrl).replace(/\/+$/, "");
       gateway = {
         ...gateway,
@@ -210,17 +223,15 @@ export function createMockBackend(): Backend {
         groupName: p.name,
         displayName: p.name,
         url: nextUrl,
-        defaultUrl: p.defaultUrl || nextUrl,
         usageSupported: p.id === "gosoft",
         lastTestAt: null,
         lastTestPassed: null,
         lastTestTotal: null,
       };
-      models = defaultModels(gateway.url);
+      if (changed) models = [];
       return clone(gateway);
     },
     setGatewayUrl: async (url) => { gateway = { ...gateway, url: url.trim().replace(/\/+$/, "") }; return clone(gateway); },
-    resetGatewayUrl: async () => { gateway = { ...gateway, url: gateway.defaultUrl }; return clone(gateway); },
     saveApiKey: async (key) => {
       await wait(300);
       gateway = { ...gateway, hasKey: true, keyLast4: key.trim().slice(-4) };
@@ -249,14 +260,13 @@ export function createMockBackend(): Backend {
         displayName: "Gosoft Agent Gateway",
         hasKey: false,
         keyLast4: null,
-        url: DEFAULT_GATEWAY_URL,
-        defaultUrl: DEFAULT_GATEWAY_URL,
+        url: "",
         usageSupported: true,
         lastTestAt: null,
         lastTestPassed: null,
         lastTestTotal: null,
       };
-      models = defaultModels(gateway.url);
+      models = [];
       settings = { ...settings, setupDone: false };
       persist();
     },
@@ -302,9 +312,8 @@ export function createMockBackend(): Backend {
     },
     listModels: async () => clone(models),
     saveModels: async (m) => { models = clone(m); return clone(models); },
-    resetModels: async () => { models = defaultModels(gateway.url); return clone(models); },
-    refreshProviderModels: async () => { models = defaultModels(gateway.url); return clone(models); },
-    importVsCodeModels: async () => { await wait(300); models = defaultModels(gateway.url); return clone(models); },
+    refreshProviderModels: async () => { models = loadedModels(gateway.url, models); return clone(models); },
+    importVsCodeModels: async () => { await wait(300); models = loadedModels(gateway.url, models); return clone(models); },
     testModels: async (only) => {
       const results: TestResult[] = [];
       for (const m of models.filter((x) => x.enabled && (!only || only.includes(x.id)))) {

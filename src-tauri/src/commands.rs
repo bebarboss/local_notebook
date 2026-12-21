@@ -53,7 +53,7 @@ impl AppState {
         std::fs::create_dir_all(config::data_dir())?;
         let settings = Settings::load().sanitize();
         let gateway = GatewayConfig::load();
-        let models = config::load_models(&gateway.base());
+        let models = config::load_models();
         let chats = ChatDb::open(&config::data_dir().join("chats.db"))?;
         let _ = chats.purge_older_than(settings.auto_delete_days);
         let indexer = Arc::new(IndexManager::default());
@@ -154,14 +154,6 @@ fn gateway_info(state: &AppState) -> GatewayInfo {
         group_name: config::provider_display_name(&provider).into(),
         display_name: config::provider_display_name(&provider).into(),
         url: g.base(),
-        default_url: {
-            let d = config::provider_default_url(&provider);
-            if d.is_empty() {
-                g.base()
-            } else {
-                d.into()
-            }
-        },
         api_type: config::API_TYPE.into(),
         has_key,
         key_last4: last4,
@@ -182,7 +174,8 @@ pub fn get_gateway(state: S<'_>) -> GatewayInfo {
     gateway_info(&state)
 }
 
-/// Switch AI provider (Gosoft / OpenAI / OpenAI-compatible): set URL + replace default models.
+/// Switch AI provider / URL. A different endpoint starts with no models: they are loaded from it
+/// once there is a key. Picking the same one again keeps the list and its switches.
 #[tauri::command]
 pub fn set_provider(state: S<'_>, provider: String, url: Option<String>) -> AppResult<GatewayInfo> {
     let id = config::normalize_provider_id(&provider);
@@ -190,15 +183,19 @@ pub fn set_provider(state: S<'_>, provider: String, url: Option<String>) -> AppR
     let new_base = config::validate_gateway_url_for(&id, &chosen)?;
     {
         let mut g = state.gateway.lock();
+        let changed = g.provider_id() != id || g.base() != new_base;
         g.provider = id.clone();
         g.url = new_base.clone();
-        g.last_test_at = None;
-        g.last_test_passed = None;
-        g.last_test_total = None;
+        if changed {
+            g.last_test_at = None;
+            g.last_test_passed = None;
+            g.last_test_total = None;
+        }
         g.save()?;
-        let models = config::default_models_for(&id, &new_base);
-        config::save_models(&models)?;
-        *state.models.lock() = models;
+        if changed {
+            config::save_models(&[])?;
+            state.models.lock().clear();
+        }
     }
     Ok(gateway_info(&state))
 }
@@ -217,19 +214,6 @@ pub fn set_gateway_url(state: S<'_>, url: String) -> AppResult<GatewayInfo> {
         config::save_models(&m)?;
     }
     Ok(gateway_info(&state))
-}
-
-#[tauri::command]
-pub fn reset_gateway_url(state: S<'_>) -> AppResult<GatewayInfo> {
-    let provider = state.gateway.lock().provider_id();
-    let url = config::provider_default_url(&provider);
-    if url.is_empty() {
-        return Err(AppError::new(
-            "invalid_url",
-            "OpenAI-compatible ต้องใส่ URL เอง — ไม่มีค่าตามคู่มือ",
-        ));
-    }
-    set_gateway_url(state, url.into())
 }
 
 #[tauri::command]
@@ -282,21 +266,19 @@ pub async fn sign_in_claude_plan(state: S<'_>) -> AppResult<GatewayInfo> {
     Ok(gateway_info(&state))
 }
 
-/// Replace the model list with whatever the connected provider advertises on `/v1/models`.
+/// Load every model the connected provider advertises; known models keep their switch.
 async fn refresh_models_from_gateway(state: &AppState) -> AppResult<Vec<ModelConfig>> {
     let (provider, base) = {
         let g = state.gateway.lock();
         (g.provider_id(), g.base())
     };
     let key = secrets::require_key()?;
-    let ids = llm::list_models(&base, &key).await?;
+    let ids = llm::list_models(&provider, &base, &key).await?;
     if ids.is_empty() {
         return Err(AppError::new("models", "provider ไม่ส่งรายชื่อโมเดลมา"));
     }
-    let models = config::models_from_provider_ids(&provider, &base, &ids);
-    if models.is_empty() {
-        return Err(AppError::new("models", "ไม่พบโมเดลแชทจาก provider นี้"));
-    }
+    let current = state.models.lock().clone();
+    let models = config::merge_provider_models(&provider, &base, &ids, &current);
     config::save_models(&models)?;
     *state.models.lock() = models.clone();
     Ok(models)
@@ -312,10 +294,9 @@ pub fn remove_provider(state: S<'_>) -> AppResult<()> {
     secrets::delete_key()?;
     let g = GatewayConfig::default();
     g.save()?;
-    let models = config::default_models_for(&g.provider_id(), &g.base());
-    config::save_models(&models)?;
+    config::save_models(&[])?;
     *state.gateway.lock() = g;
-    *state.models.lock() = models;
+    state.models.lock().clear();
     let mut s = state.settings.lock();
     s.setup_done = false;
     s.save()?;
@@ -325,9 +306,12 @@ pub fn remove_provider(state: S<'_>) -> AppResult<()> {
 
 async fn do_check(app: &AppHandle) -> GatewayStatus {
     let state = app.state::<AppState>();
-    let base = state.gateway.lock().base();
+    let (provider, base) = {
+        let g = state.gateway.lock();
+        (g.provider_id(), g.base())
+    };
     let st = match secrets::get_key() {
-        Ok(Some(key)) => match llm::list_models(&base, &key).await {
+        Ok(Some(key)) => match llm::list_models(&provider, &base, &key).await {
             Ok(_) => GatewayStatus { state: "ok".into(), message: None, checked_at: now_ms() },
             Err(e) if e.is_unreachable() => GatewayStatus { state: "unreachable".into(), message: Some(e.message), checked_at: now_ms() },
             Err(e) => GatewayStatus { state: "error".into(), message: Some(e.message), checked_at: now_ms() },
@@ -400,25 +384,19 @@ pub fn list_models(state: S<'_>) -> Vec<ModelConfig> {
 
 #[tauri::command]
 pub fn save_models(state: S<'_>, models: Vec<ModelConfig>) -> AppResult<Vec<ModelConfig>> {
-    let models: Vec<ModelConfig> = models.into_iter().filter(|m| !m.id.trim().is_empty()).collect();
+    let mut models: Vec<ModelConfig> = models.into_iter().filter(|m| !m.id.trim().is_empty()).collect();
+    {
+        // a model typed in by the user has no URL yet
+        let g = state.gateway.lock();
+        let url = config::chat_url_for(&g.provider_id(), &g.base());
+        models.iter_mut().filter(|m| m.url.is_empty()).for_each(|m| m.url = url.clone());
+    }
     if models.is_empty() {
         return Err(AppError::new("invalid", "ต้องมีอย่างน้อย 1 โมเดล"));
     }
     config::save_models(&models)?;
     *state.models.lock() = models.clone();
     Ok(models)
-}
-
-#[tauri::command]
-pub async fn reset_models(state: S<'_>) -> AppResult<Vec<ModelConfig>> {
-    match refresh_models_from_gateway(&state).await {
-        Ok(m) => Ok(m),
-        Err(_) => {
-            let g = state.gateway.lock().clone();
-            let m = config::default_models_for(&g.provider_id(), &g.base());
-            save_models(state, m)
-        }
-    }
 }
 
 /// Pull the live model catalogue from the connected provider (after key / Claude plan login).
@@ -2990,7 +2968,7 @@ pub fn wipe_all_data(state: S<'_>) -> AppResult<()> {
     }
     *state.settings.lock() = Settings::default();
     *state.gateway.lock() = GatewayConfig::default();
-    *state.models.lock() = config::default_models(config::DEFAULT_GATEWAY_URL);
+    state.models.lock().clear();
     Ok(())
 }
 

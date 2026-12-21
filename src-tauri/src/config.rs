@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const GROUP_NAME: &str = "Gosoft Agent Gateway";
-pub const DEFAULT_GATEWAY_URL: &str = "https://agent-gateway.gosoft.co.th";
 pub const OPENAI_GATEWAY_URL: &str = "https://api.openai.com";
 pub const ANTHROPIC_GATEWAY_URL: &str = "https://api.anthropic.com";
 pub const GOOGLE_GATEWAY_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -26,15 +25,9 @@ pub const PROVIDER_CLOUDFLARE: &str = "cloudflare";
 pub const PROVIDER_TRUSTEDROUTER: &str = "trustedrouter";
 pub const PROVIDER_PRIVATEMODE: &str = "privatemode";
 pub const PROVIDER_COMPATIBLE: &str = "openai-compatible";
-pub const MODEL_IDS: [&str; 6] = ["godev1", "godev2", "godev3", "gothink1", "gothink2", "gothink3"];
-pub const OPENAI_MODEL_IDS: [&str; 3] = ["gpt-4.1", "gpt-4.1-mini", "gpt-4o"];
-/// Current Claude API IDs (Sonnet 4.5 is retired on the Claude API → 404).
-pub const ANTHROPIC_MODEL_IDS: [&str; 2] = ["claude-sonnet-5-5", "claude-haiku-5-5"];
-pub const GOOGLE_MODEL_ID: &str = "gemini-2.5-flash";
-pub const XAI_MODEL_ID: &str = "grok-4";
-pub const TRUSTEDROUTER_MODEL_ID: &str = "anthropic/claude-sonnet-5-5";
-pub const PRIVATEMODE_MODEL_ID: &str = "glm-latest";
-pub const CLOUDFLARE_MODEL_ID: &str = "openai/gpt-4o";
+/// Company models whose limits come from the Gateway guide (`/v1/models` returns names only).
+/// The list of models itself always comes from the connected provider.
+const GUIDE_MODEL_IDS: [&str; 6] = ["godev1", "godev2", "godev3", "gothink1", "gothink2", "gothink3"];
 
 /// One row in Setup / Settings › เลือก Provider (same catalogue idea as BotAsk).
 #[derive(Debug, Clone, Serialize)]
@@ -44,7 +37,8 @@ pub struct ProviderOption {
     pub name: String,
     pub summary: String,
     pub default_url: String,
-    /// URL is fixed for named providers; editable for openai-compatible / Cloudflare gateway path.
+    /// URL is fixed for public providers; the user types it for the company Gateway,
+    /// openai-compatible and Cloudflare (gateway path).
     pub url_locked: bool,
 }
 
@@ -53,9 +47,9 @@ pub fn provider_catalogue() -> Vec<ProviderOption> {
         ProviderOption {
             id: PROVIDER_GOSOFT.into(),
             name: GROUP_NAME.into(),
-            summary: "Virtual Key จาก Admin · ใช้ผ่าน VPN บริษัท (ค่าเริ่มต้น DocAsk)".into(),
-            default_url: DEFAULT_GATEWAY_URL.into(),
-            url_locked: true,
+            summary: "ใส่ Gateway URL และ Virtual Key ที่ได้จาก Admin · ใช้ผ่าน VPN บริษัท".into(),
+            default_url: String::new(),
+            url_locked: false,
         },
         ProviderOption {
             id: PROVIDER_OPENAI.into(),
@@ -153,17 +147,9 @@ pub fn provider_default_url(id: &str) -> &'static str {
         PROVIDER_CLOUDFLARE => CLOUDFLARE_GATEWAY_URL,
         PROVIDER_TRUSTEDROUTER => TRUSTEDROUTER_GATEWAY_URL,
         PROVIDER_PRIVATEMODE => PRIVATEMODE_GATEWAY_URL,
-        PROVIDER_COMPATIBLE => "",
-        _ => DEFAULT_GATEWAY_URL,
+        // company Gateway / openai-compatible: the user types the URL
+        _ => "",
     }
-}
-
-/// True when Settings › โมเดล should allow editing model ids (not the fixed Gosoft / OpenAI lists).
-pub fn provider_models_editable(id: &str) -> bool {
-    !matches!(
-        normalize_provider_id(id).as_str(),
-        PROVIDER_GOSOFT | PROVIDER_OPENAI
-    )
 }
 
 /// `%APPDATA%\DocAsk` (override with DOCASK_DATA_DIR for tests/portable use).
@@ -376,7 +362,7 @@ impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
             provider: PROVIDER_GOSOFT.into(),
-            url: DEFAULT_GATEWAY_URL.into(),
+            url: String::new(),
             last_test_at: None,
             last_test_passed: None,
             last_test_total: None,
@@ -412,14 +398,22 @@ pub fn normalize_base(url: &str) -> String {
     u
 }
 
-pub fn validate_gateway_url(url: &str) -> AppResult<String> {
-    validate_gateway_url_for(PROVIDER_GOSOFT, url)
+/// The saved base URL, or a clear message when none has been entered yet.
+pub fn require_base(url: &str) -> AppResult<String> {
+    let b = normalize_base(url);
+    if b.is_empty() {
+        return Err(AppError::new("no_url", "ยังไม่ได้ใส่ Gateway URL — ใส่ใน ตั้งค่า › AI Provider"));
+    }
+    Ok(b)
 }
 
 /// Validate a gateway base URL for the chosen provider.
 /// OpenAI-compatible (and Cloudflare path editing) also allow `http://127.0.0.1` / `localhost`.
 pub fn validate_gateway_url_for(provider: &str, url: &str) -> AppResult<String> {
     let u = normalize_base(url);
+    if u.is_empty() || u == "https:" {
+        return Err(AppError::new("invalid_url", "กรุณาใส่ Gateway URL"));
+    }
     if u.contains(char::is_whitespace) || u.len() <= "https://".len().min(u.len()) {
         return Err(AppError::new("invalid_url", "Gateway URL ไม่ถูกต้อง หรือมีช่องว่าง"));
     }
@@ -452,7 +446,6 @@ pub struct GatewayInfo {
     pub group_name: String,
     pub display_name: String,
     pub url: String,
-    pub default_url: String,
     pub api_type: String,
     pub has_key: bool,
     pub key_last4: Option<String>,
@@ -480,6 +473,8 @@ pub struct ModelConfig {
     pub reasoning_effort_format: String,
     pub enabled: bool,
     pub hidden: bool,
+    /// typed in by the user, not advertised by the provider — kept when the list is reloaded
+    pub manual: bool,
 }
 
 impl Default for ModelConfig {
@@ -487,7 +482,7 @@ impl Default for ModelConfig {
         Self {
             id: String::new(),
             name: String::new(),
-            url: format!("{DEFAULT_GATEWAY_URL}/v1/chat/completions"),
+            url: String::new(),
             tool_calling: true,
             vision: false,
             thinking: true,
@@ -497,6 +492,7 @@ impl Default for ModelConfig {
             reasoning_effort_format: "chat-completions".into(),
             enabled: true,
             hidden: false,
+            manual: false,
         }
     }
 }
@@ -516,35 +512,53 @@ pub fn chat_url_for(provider: &str, base: &str) -> String {
     }
 }
 
-fn simple_models(ids: &[&str], url: &str) -> Vec<ModelConfig> {
-    ids.iter()
-        .map(|id| ModelConfig {
-            id: (*id).into(),
-            name: (*id).into(),
-            url: url.into(),
-            thinking: false,
-            supports_reasoning_effort: vec![],
-            context_window: 128_000,
-            max_output_tokens: 16_384,
-            ..Default::default()
-        })
-        .collect()
+/// Model listing URL for a provider base (same `/v1` rule as [`chat_url_for`]).
+pub fn models_url_for(provider: &str, base: &str) -> String {
+    let b = normalize_base(base);
+    match normalize_provider_id(provider).as_str() {
+        PROVIDER_GOOGLE => format!("{b}/models"),
+        PROVIDER_CLOUDFLARE if b.contains("/compat") => format!("{b}/models"),
+        // pages of 20 by default
+        PROVIDER_ANTHROPIC => format!("{b}/v1/models?limit=1000"),
+        _ => format!("{b}/v1/models"),
+    }
 }
 
-/// Build chat model rows from a live `/v1/models` listing (skip embeddings / rerankers).
-pub fn models_from_provider_ids(provider: &str, base: &str, ids: &[String]) -> Vec<ModelConfig> {
+/// A model we only know the name of. Embedding / speech / image models start switched off.
+fn listed_model(provider: &str, id: &str, url: &str) -> ModelConfig {
+    let base = ModelConfig { id: id.into(), name: id.into(), url: url.into(), enabled: is_likely_chat_model(id), ..Default::default() };
+    if normalize_provider_id(provider) == PROVIDER_GOSOFT && GUIDE_MODEL_IDS.contains(&id) {
+        return base;
+    }
+    ModelConfig {
+        thinking: false,
+        supports_reasoning_effort: vec![],
+        context_window: 128_000,
+        max_output_tokens: 16_384,
+        ..base
+    }
+}
+
+/// The model list after (re)loading it from the provider: every model it advertises, in its order.
+/// Models already known keep their switch and limits; ones the user typed in stay at the end.
+pub fn merge_provider_models(provider: &str, base: &str, ids: &[String], current: &[ModelConfig]) -> Vec<ModelConfig> {
     let url = chat_url_for(provider, base);
-    let chat: Vec<&str> = ids
-        .iter()
-        .map(String::as_str)
-        .filter(|id| is_likely_chat_model(id))
-        .collect();
-    let use_ids: Vec<&str> = if chat.is_empty() {
-        ids.iter().map(String::as_str).collect()
-    } else {
-        chat
-    };
-    simple_models(&use_ids, &url)
+    let mut out: Vec<ModelConfig> = Vec::with_capacity(ids.len());
+    for id in ids.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        out.push(match current.iter().find(|m| m.id == id) {
+            Some(m) => ModelConfig { url: url.clone(), manual: false, ..m.clone() },
+            None => listed_model(provider, id, &url),
+        });
+    }
+    for m in current.iter().filter(|m| m.manual) {
+        if !out.iter().any(|x| x.id == m.id) {
+            out.push(ModelConfig { url: url.clone(), ..m.clone() });
+        }
+    }
+    out
 }
 
 fn is_likely_chat_model(id: &str) -> bool {
@@ -555,49 +569,22 @@ fn is_likely_chat_model(id: &str) -> bool {
         || l.contains("tts")
         || l.contains("whisper")
         || l.contains("dall-e")
+        || l.contains("transcribe")
+        || l.contains("image")
+        || l.contains("sora")
         || l.contains("davinci")
         || l.contains("babbage")
         || l.contains("ada-")
         || l.ends_with("-ada"))
 }
 
-pub fn default_models(base: &str) -> Vec<ModelConfig> {
-    default_models_for(PROVIDER_GOSOFT, base)
-}
-
-/// Default model rows for a provider at `base` (already normalized).
-pub fn default_models_for(provider: &str, base: &str) -> Vec<ModelConfig> {
-    let url = chat_url_for(provider, base);
-    match normalize_provider_id(provider).as_str() {
-        PROVIDER_OPENAI => simple_models(&OPENAI_MODEL_IDS, &url),
-        PROVIDER_ANTHROPIC => simple_models(&ANTHROPIC_MODEL_IDS, &url),
-        PROVIDER_GOOGLE => simple_models(&[GOOGLE_MODEL_ID], &url),
-        PROVIDER_XAI => simple_models(&[XAI_MODEL_ID], &url),
-        PROVIDER_TRUSTEDROUTER => simple_models(&[TRUSTEDROUTER_MODEL_ID], &url),
-        PROVIDER_PRIVATEMODE => simple_models(&[PRIVATEMODE_MODEL_ID], &url),
-        PROVIDER_CLOUDFLARE => simple_models(&[CLOUDFLARE_MODEL_ID], &url),
-        PROVIDER_COMPATIBLE => simple_models(&["default"], &url),
-        _ => MODEL_IDS
-            .iter()
-            .map(|id| ModelConfig {
-                id: id.to_string(),
-                name: id.to_string(),
-                url: url.clone(),
-                ..Default::default()
-            })
-            .collect(),
-    }
-}
-
 pub fn models_path() -> PathBuf {
     data_dir().join("models.json")
 }
 
-pub fn load_models(base: &str) -> Vec<ModelConfig> {
-    match read_json::<Vec<ModelConfig>>(&models_path()) {
-        Ok(Some(m)) if !m.is_empty() => m,
-        _ => default_models(base),
-    }
+/// Empty until a provider has been connected.
+pub fn load_models() -> Vec<ModelConfig> {
+    read_json::<Vec<ModelConfig>>(&models_path()).ok().flatten().unwrap_or_default()
 }
 
 pub fn save_models(models: &[ModelConfig]) -> AppResult<()> {
@@ -686,6 +673,7 @@ fn model_from_value(v: &Value, base: &str) -> Option<ModelConfig> {
             .to_string(),
         enabled: true,
         hidden: false,
+        manual: false,
         id,
     })
 }
@@ -754,20 +742,55 @@ mod tests {
         assert_eq!(with("gateway:text-embedding-3-small"), "gateway:text-embedding-3-small");
     }
 
+    fn ids(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn defaults_match_guide() {
-        let m = default_models(DEFAULT_GATEWAY_URL);
-        assert_eq!(m.len(), 6);
-        assert_eq!(m[0].url, "https://agent-gateway.gosoft.co.th/v1/chat/completions");
-        assert!(m.iter().all(|x| x.context_window == 1_000_000 && x.max_output_tokens == 64_000 && x.thinking && !x.vision));
+    fn nothing_is_preset_before_connecting() {
+        assert_eq!(GatewayConfig::default().url, "");
+        assert_eq!(provider_default_url(PROVIDER_GOSOFT), "");
+        let p = provider_catalogue().into_iter().find(|p| p.id == PROVIDER_GOSOFT).unwrap();
+        assert!(!p.url_locked && p.default_url.is_empty());
+        assert_eq!(require_base("").unwrap_err().code, "no_url");
+        assert!(validate_gateway_url_for(PROVIDER_GOSOFT, "").is_err());
+        assert!(validate_gateway_url_for(PROVIDER_GOSOFT, "https://").is_err());
+    }
+
+    #[test]
+    fn lists_every_model_the_provider_has() {
+        let m = merge_provider_models(PROVIDER_GOSOFT, "https://gw.example.com/v1", &ids(&["godev1", "new-model", "bge-m3-embed", "godev1"]), &[]);
+        assert_eq!(m.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["godev1", "new-model", "bge-m3-embed"]);
+        assert_eq!(m.iter().map(|x| x.enabled).collect::<Vec<_>>(), [true, true, false], "non-chat starts off");
+        assert!(m.iter().all(|x| x.url == "https://gw.example.com/v1/chat/completions"));
+        assert!(m[0].thinking && m[0].context_window == 1_000_000 && m[0].max_output_tokens == 64_000);
+        assert!(!m[1].thinking && m[1].supports_reasoning_effort.is_empty());
+    }
+
+    #[test]
+    fn reloading_keeps_switches_and_typed_models() {
+        let mut cur = merge_provider_models(PROVIDER_COMPATIBLE, "https://a.example.com", &ids(&["m1", "m2", "gone"]), &[]);
+        cur[0].enabled = false;
+        cur[1].context_window = 5;
+        cur.push(ModelConfig { id: "typed".into(), manual: true, ..Default::default() });
+        let m = merge_provider_models(PROVIDER_COMPATIBLE, "https://b.example.com", &ids(&["m2", "m1", "m3"]), &cur);
+        assert_eq!(m.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["m2", "m1", "m3", "typed"]);
+        assert!(!m[1].enabled && m[2].enabled && m[3].manual);
+        assert_eq!(m[0].context_window, 5);
+        assert!(m.iter().all(|x| x.url.starts_with("https://b.example.com/")));
+    }
+
+    #[test]
+    fn model_list_urls() {
+        assert_eq!(models_url_for(PROVIDER_GOSOFT, "https://gw.example.com/"), "https://gw.example.com/v1/models");
+        assert_eq!(models_url_for(PROVIDER_GOOGLE, GOOGLE_GATEWAY_URL), "https://generativelanguage.googleapis.com/v1beta/openai/models");
     }
 
     #[test]
     fn normalizes_base() {
         assert_eq!(normalize_base("https://a.b/v1/"), "https://a.b");
-        assert!(validate_gateway_url("http://a.b").is_err());
+        assert!(validate_gateway_url_for(PROVIDER_GOSOFT, "http://a.b").is_err());
         assert!(validate_gateway_url_for(PROVIDER_COMPATIBLE, "http://127.0.0.1:4000").is_ok());
-        assert_eq!(default_models_for(PROVIDER_OPENAI, OPENAI_GATEWAY_URL).len(), 3);
     }
 
     #[test]
@@ -816,7 +839,7 @@ mod tests {
                            {"id":"gothink2","contextWindow":1000000} ] }]"#,
         )
         .unwrap();
-        let m = import_vscode_models(&p, DEFAULT_GATEWAY_URL).unwrap();
+        let m = import_vscode_models(&p, "https://gw.example.com").unwrap();
         assert_eq!(m.len(), 2);
         assert_eq!(m[1].id, "gothink2");
         let dump = serde_json::to_string(&m).unwrap();

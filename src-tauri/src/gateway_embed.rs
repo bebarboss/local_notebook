@@ -39,14 +39,14 @@ pub(crate) struct Endpoint<'a> {
     pub label: &'a str,
 }
 
-fn base() -> String {
-    crate::config::GatewayConfig::load().base()
+fn base() -> AppResult<String> {
+    crate::config::require_base(&crate::config::GatewayConfig::load().url)
 }
 
 /// Embed `texts` with `model`, L2-normalised, in input order.
 pub async fn embed(model: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
     let key = crate::secrets::require_key()?;
-    let url = format!("{}/v1/embeddings", base());
+    let url = format!("{}/v1/embeddings", base()?);
     let mut out = Vec::with_capacity(texts.len());
     for part in texts.chunks(MAX_INPUTS) {
         let ep = Endpoint { url: &url, key: &key, input_type: None, retries: RETRIES, timeout: Duration::from_secs(120), label: "Gateway embedding" };
@@ -122,7 +122,7 @@ pub(crate) fn normalize(mut v: Vec<f32>) -> Vec<f32> {
 /// Embedding models the Gateway offers: `/public/model_hub` (no key, has `mode`), else
 /// `/v1/models` with the key, keeping names that look like embedding models.
 pub async fn list_models() -> AppResult<Vec<String>> {
-    let base = base();
+    let base = base()?;
     if let Ok(r) = CLIENT.get(format!("{base}/public/model_hub")).timeout(Duration::from_secs(15)).send().await {
         if r.status().is_success() {
             if let Ok(v) = r.json::<serde_json::Value>().await {
@@ -134,7 +134,8 @@ pub async fn list_models() -> AppResult<Vec<String>> {
         }
     }
     let key = crate::secrets::require_key()?;
-    let all = crate::llm::list_models(&base, &key).await?;
+    let provider = crate::config::GatewayConfig::load().provider_id();
+    let all = crate::llm::list_models(&provider, &base, &key).await?;
     Ok(all.into_iter().filter(|m| looks_like_embedding(m)).collect())
 }
 

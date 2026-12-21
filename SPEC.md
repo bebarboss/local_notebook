@@ -35,16 +35,21 @@
 
 ### 3.1 ค่าของ Provider
 - Group Name / Endpoint Display Name: `Gosoft Agent Gateway`
-- Gateway URL: `https://agent-gateway.gosoft.co.th` (base API: `/v1`, แก้ได้ มีปุ่ม "คืนค่าตามคู่มือ")
+- Gateway URL: ผู้ใช้ใส่เองตามที่ได้จาก Admin (base API: `/v1`) **ไม่ฝัง URL ไว้ในโค้ด**
 - API Type: `Chat Completions` (ล็อกไว้)
 - OpenAI-compatible (LiteLLM): `POST /v1/chat/completions` รองรับ `stream: true` (SSE), `GET /v1/models`
 - Header: `Authorization: Bearer <virtual key>`
 
-### 3.2 โมเดล 6 ตัว (ค่าตามคู่มือ)
+### 3.2 โมเดล
+- รายชื่อมาจาก `GET /v1/models` ของ Provider ที่เชื่อมต่อ แสดงทั้งหมดแล้วให้ผู้ใช้เปิด/ปิดเอง ไม่มีรายชื่อสำรองในแอป
+- โมเดลที่ไม่ใช่แชต (embedding, เสียง, รูป) เริ่มที่ปิด · โหลดรายชื่อใหม่แล้วค่าเปิด/ปิดเดิมต้องคงอยู่
+- พิมพ์ model id เพิ่มเองได้ สำหรับ endpoint ที่ไม่บอกรายชื่อ
+
+ค่าของโมเดลบริษัท (ตามคู่มือ เพราะ `/v1/models` บอกแค่ชื่อ):
 | field | ค่า |
 |---|---|
 | id / name | `godev1`, `godev2`, `godev3`, `gothink1`, `gothink2`, `gothink3` |
-| url | `https://agent-gateway.gosoft.co.th/v1/chat/completions` |
+| url | `<Gateway URL>/v1/chat/completions` |
 | toolCalling | `true` |
 | vision | `false` |
 | thinking | `true` |
@@ -214,13 +219,13 @@
 - พื้น `--bg` กลางจอมีโลโก้ DocAsk และการ์ด `--surface` มน 20px กว้าง 560–640px มีเงา
 - ส่วนหัวการ์ด: "ขั้นที่ N จาก 4" (สี accent-text) · หัวข้อ 24px ตัวหนา · คำอธิบาย · แถบขั้นตอน 4 ช่อง (ผ่านแล้วสี accent)
 - ปุ่มล่างขวา: "ย้อนกลับ" (ขอบ) และปุ่มหลัก "ดำเนินการต่อ" / "เริ่มใช้งาน"
-- ขั้นที่ 1 Provider: ตารางค่า Group/Display Name, Gateway URL, API Type ตามข้อ 3.1 (แก้ URL ได้ + "คืนค่าตามคู่มือ")
+- ขั้นที่ 1 Provider: ตารางค่า Group/Display Name, Gateway URL, API Type ตามข้อ 3.1 (ผู้ใช้ใส่ URL เอง)
 - ขั้นที่ 2 Virtual Key: แสดง Provider/API Type แบบตาราง 2 แถว · `<label>` "API Key" · ช่อง password (ฟอนต์ mono, ขอบ accent + วง focus `--ring`) + ปุ่ม "แสดง"
   · ตรวจรูปแบบ (ขึ้นต้น `sk-`, ไม่มีช่องว่าง) แสดง "✓ รูปแบบถูกต้อง" สี ok ·
   กล่องเตือนสี warn: "**ความปลอดภัย:** ใช้ Virtual Key รายบุคคลเท่านั้น ห้ามใช้ LiteLLM Master Key และห้ามส่ง Screenshot ที่เห็น Key"
   · "Key จะถูกเก็บใน Windows Credential Manager ไม่เขียนลงไฟล์หรือ log"
   · บันทึกด้วย service name `DocAsk/Gosoft Agent Gateway` หลังบันทึกแสดงแค่ `sk-••••••••` + 4 ตัวท้าย
-- ขั้นที่ 3 โมเดล: รายการ 6 โมเดลตามข้อ 3.2 (เปิด/ปิดได้) + ปุ่ม "นำเข้าจาก VS Code"
+- ขั้นที่ 3 โมเดล: โมเดลทั้งหมดจาก Provider ตามข้อ 3.2 (เปิด/ปิดได้) + ปุ่ม "นำเข้าจาก VS Code"
 - ขั้นที่ 4 ทดสอบ: ส่ง `Reply exactly: GOSOFT LITELLM OK` ทีละโมเดล
   ตารางแถวละโมเดล: วงกลม ✓ (ok) หรือ ✕ (err) · ชื่อโมเดล (mono) · ข้อความที่ได้หรือคำแนะนำตามข้อ 3.3 · เวลาตอบ
   แถวที่ล้มเหลวพื้น `--err-bg` · ผ่านเมื่อคำตอบมี "GOSOFT LITELLM OK" (ไม่สนตัวพิมพ์/ช่องว่างหัวท้าย)

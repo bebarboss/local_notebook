@@ -266,9 +266,9 @@ pub fn parse_sse_line(line: &str) -> SseLine {
     }
 }
 
-/// GET /v1/models — used to tell "VPN down" apart from "key bad", and to populate the model list.
-pub async fn list_models(base: &str, key: &str) -> AppResult<Vec<String>> {
-    let url = format!("{}/v1/models", crate::config::normalize_base(base));
+/// GET the provider's model list — used to tell "VPN down" apart from "key bad", and to populate the model list.
+pub async fn list_models(provider: &str, base: &str, key: &str) -> AppResult<Vec<String>> {
+    let url = crate::config::models_url_for(provider, &crate::config::require_base(base)?);
     let resp = apply_bearer(CLIENT.get(&url), key)
         .timeout(Duration::from_secs(15))
         .send()
@@ -282,7 +282,7 @@ pub async fn list_models(base: &str, key: &str) -> AppResult<Vec<String>> {
     let v: serde_json::Value = resp.json().await.map_err(AppError::from)?;
     Ok(v.get("data")
         .and_then(|d| d.as_array())
-        .map(|a| a.iter().filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string)).collect())
+        .map(|a| a.iter().filter_map(|m| m.get("id").and_then(|i| i.as_str())).map(|id| id.strip_prefix("models/").unwrap_or(id).to_string()).collect())
         .unwrap_or_default())
 }
 
@@ -333,7 +333,7 @@ fn parse_key_usage(info: &serde_json::Value) -> KeyUsage {
 /// can say "not available here" instead of showing an error. The Bearer key is
 /// attached here only.
 pub async fn key_info(base: &str, key: &str) -> AppResult<Option<KeyUsage>> {
-    let url = format!("{}/key/info", crate::config::normalize_base(base));
+    let url = format!("{}/key/info", crate::config::require_base(base)?);
     let resp = CLIENT
         .get(&url)
         .bearer_auth(key)
@@ -416,7 +416,7 @@ pub struct KeyActivity {
 /// cover only that page, so we sum the rows ourselves across pages). `start`/`end` are YYYY-MM-DD.
 /// Returns Ok(None) when the gateway does not expose the endpoint for this key. Bearer key only.
 pub async fn key_activity(base: &str, key: &str, start: &str, end: &str) -> AppResult<Option<KeyActivity>> {
-    let base = crate::config::normalize_base(base);
+    let base = crate::config::require_base(base)?;
     let mut total = ActivityMetrics::default();
     let mut per_day: Vec<DayActivity> = Vec::new();
     let mut per_model: std::collections::HashMap<String, ActivityMetrics> = std::collections::HashMap::new();
@@ -499,6 +499,26 @@ fn finalize_activity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn lists_models_from_the_endpoint() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let srv = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", srv.local_addr().unwrap());
+        let t = tokio::spawn(async move {
+            let (mut s, _) = srv.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let body = r#"{"data":[{"id":"models/a"},{"id":"b"}]}"#;
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            s.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let ids = list_models(crate::config::PROVIDER_COMPATIBLE, &base, "test-key-123").await.unwrap();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(t.await.unwrap().starts_with("GET /v1/models "));
+        assert_eq!(list_models(crate::config::PROVIDER_GOSOFT, "", "test-key-123").await.unwrap_err().code, "no_url");
+    }
 
     #[test]
     fn parses_key_usage_from_info_envelope() {

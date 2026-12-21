@@ -1,6 +1,6 @@
 // Pieces shared by the Setup Wizard and Settings: API key field, model list, test table.
 import { useEffect, useState } from "react";
-import { Check, Download, X } from "lucide-react";
+import { Check, Download, RefreshCw, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { ModelConfig, TestResult } from "../lib/types";
 import { Switch } from "./ui";
@@ -116,59 +116,96 @@ export function SecurityNotes({ provider = "gosoft" }: { provider?: string }) {
   );
 }
 
+/** Every model the connected provider has, each with a switch. Search and bulk switches for long lists. */
 export function ModelList({
   models,
   onChange,
-  editableIds = false,
+  onReload,
 }: {
   models: ModelConfig[];
   onChange: (m: ModelConfig[]) => void;
-  /** OpenAI-compatible: edit model id/name in place. */
-  editableIds?: boolean;
+  /** Load the list from the provider again. */
+  onReload?: () => Promise<void>;
 }) {
   const [importing, setImporting] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [newId, setNewId] = useState("");
+  const q = query.trim().toLowerCase();
+  const shown = q ? models.filter((m) => `${m.id} ${m.name}`.toLowerCase().includes(q)) : models;
+  const isOn = (m: ModelConfig) => m.enabled && !m.hidden;
+  const onCount = models.filter(isOn).length;
+  // switching on also brings back a model hidden by a failed test
+  const turn = (ids: Set<string>, on: boolean) =>
+    onChange(models.map((m) => (ids.has(m.id) ? { ...m, enabled: on, hidden: on ? false : m.hidden } : m)));
+  const add = () => {
+    const id = newId.trim();
+    if (!id) return;
+    if (models.some((m) => m.id === id)) { setMsg(`มี ${id} อยู่แล้ว`); return; }
+    onChange([...models, {
+      id, name: id, url: "", toolCalling: true, vision: false, thinking: false, contextWindow: 128_000, maxOutputTokens: 16_384,
+      supportsReasoningEffort: [], reasoningEffortFormat: "chat-completions", enabled: true, hidden: false, manual: true,
+    }]);
+    setNewId("");
+    setMsg(null);
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="list-card">
-        {models.map((m, i) => (
-          <div className="list-row" key={`${m.id}-${i}`} style={{ padding: "10px 14px" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 13 }} role="status">เปิดใช้ {onCount} จาก {models.length} โมเดล</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn" disabled={!shown.length} onClick={() => turn(new Set(shown.map((m) => m.id)), true)}>{q ? "เปิดที่ค้นเจอ" : "เปิดทั้งหมด"}</button>
+        <button type="button" className="btn" disabled={!shown.length} onClick={() => turn(new Set(shown.map((m) => m.id)), false)}>{q ? "ปิดที่ค้นเจอ" : "ปิดทั้งหมด"}</button>
+        {onReload && (
+          <button type="button" className="btn" disabled={loading} onClick={async () => {
+            setLoading(true);
+            setMsg(null);
+            try { await onReload(); } catch (e) { setMsg((e as { message: string }).message); } finally { setLoading(false); }
+          }}>
+            <RefreshCw size={16} strokeWidth={1.8} aria-hidden="true" /> {loading ? "กำลังโหลด…" : "โหลดรายชื่อใหม่"}
+          </button>
+        )}
+      </div>
+      {models.length > 10 && (
+        <input className="input" type="search" aria-label="ค้นชื่อโมเดล" placeholder="ค้นชื่อโมเดล" value={query} onChange={(e) => setQuery(e.target.value)} />
+      )}
+      <div className="list-card" style={{ maxHeight: 420, overflowY: "auto" }}>
+        {shown.length === 0 && (
+          <div className="list-row"><span className="muted">{models.length ? "ไม่พบโมเดลที่ค้น" : "ยังไม่มีโมเดล — เชื่อมต่อ Provider แล้วกดโหลดรายชื่อใหม่"}</span></div>
+        )}
+        {shown.map((m) => (
+          <div className="list-row" key={m.id} style={{ padding: "10px 14px" }}>
             <div className="l" style={{ flex: 1, minWidth: 0 }}>
-              {editableIds ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <label className="sr-only" htmlFor={`model-id-${i}`}>Model id</label>
-                  <input
-                    id={`model-id-${i}`}
-                    className="input mono"
-                    value={m.id}
-                    onChange={(e) => {
-                      const id = e.target.value.trim();
-                      onChange(models.map((x, j) => (j === i ? { ...x, id, name: id || x.name } : x)));
-                    }}
-                    placeholder="model id (เช่น gpt-4o)"
-                    spellCheck={false}
-                  />
-                  <span className="d">
-                    {m.hidden && <span style={{ color: "var(--err-text)", marginRight: 8 }}>ซ่อน (ทดสอบไม่ผ่าน)</span>}
-                    context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <span className="t mono">{m.name}{m.hidden && <span style={{ fontFamily: "var(--font)", fontSize: 11, color: "var(--err-text)", marginLeft: 8 }}>ซ่อน (ทดสอบไม่ผ่าน)</span>}</span>
-                  <span className="d">context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()} · effort {m.supportsReasoningEffort.join("/")}</span>
-                </>
-              )}
+              <span className="t mono" style={{ wordBreak: "break-all" }}>
+                {m.name || m.id}
+                {m.hidden && m.enabled && <span style={{ fontFamily: "var(--font)", fontSize: 11, color: "var(--err-text)", marginLeft: 8 }}>ปิดไว้ (ทดสอบไม่ผ่าน)</span>}
+                {m.manual && <span className="muted" style={{ fontFamily: "var(--font)", fontSize: 11, marginLeft: 8 }}>เพิ่มเอง</span>}
+              </span>
+              <span className="d">
+                context {m.contextWindow.toLocaleString()} · max output {m.maxOutputTokens.toLocaleString()}
+                {m.supportsReasoningEffort.length > 0 && ` · effort ${m.supportsReasoningEffort.join("/")}`}
+              </span>
             </div>
-            <Switch checked={m.enabled} label={`เปิดใช้ ${m.name || m.id}`} onChange={(v) => onChange(models.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} />
+            {m.manual && (
+              <button type="button" className="btn btn-ghost" aria-label={`เอา ${m.id} ออก`} onClick={() => onChange(models.filter((x) => x.id !== m.id))}><X size={16} strokeWidth={1.8} aria-hidden="true" /></button>
+            )}
+            <Switch checked={isOn(m)} label={`เปิดใช้ ${m.name || m.id}`} onChange={(v) => turn(new Set([m.id]), v)} />
           </div>
         ))}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <input
+          className="input mono" style={{ flex: "1 1 200px" }} aria-label="เพิ่มโมเดลเอง" placeholder="เพิ่ม model id เอง (ถ้าไม่มีในรายชื่อ)"
+          value={newId} spellCheck={false} onChange={(e) => setNewId(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
+        />
+        <button type="button" className="btn" disabled={!newId.trim()} onClick={add}>เพิ่ม</button>
         <button
           type="button"
           className="btn"
           disabled={importing}
+          title="เลือกไฟล์ chatLanguageModels.json"
           onClick={async () => {
             const p = await api.pickJson();
             if (!p) return;
@@ -187,11 +224,10 @@ export function ModelList({
         >
           <Download size={16} strokeWidth={1.8} aria-hidden="true" /> นำเข้าจาก VS Code
         </button>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>เลือกไฟล์ chatLanguageModels.json</span>
       </div>
       {msg && <span style={{ fontSize: 12 }} role="status">{msg}</span>}
       <span style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>
-        ค่า context / max output / reasoning effort มาจากคู่มือ Gosoft Agent Gateway — ความสามารถจริงของ backend อาจต่ำกว่า
+        รายชื่อมาจาก Provider ที่เชื่อมต่อ · ค่า context / max output เป็นค่าประมาณ ความสามารถจริงอาจต่างไป
       </span>
     </div>
   );

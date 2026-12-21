@@ -116,7 +116,6 @@ export interface Backend {
   getGateway(): Promise<GatewayInfo>;
   setProvider(provider: string, url?: string): Promise<GatewayInfo>;
   setGatewayUrl(url: string): Promise<GatewayInfo>;
-  resetGatewayUrl(): Promise<GatewayInfo>;
   saveApiKey(key: string): Promise<GatewayInfo>;
   /** Claude plan OAuth (BotAsk-style): returns authorize URL (listener only). */
   beginClaudeSignIn(): Promise<string>;
@@ -133,7 +132,6 @@ export interface Backend {
   // models
   listModels(): Promise<ModelConfig[]>;
   saveModels(models: ModelConfig[]): Promise<ModelConfig[]>;
-  resetModels(): Promise<ModelConfig[]>;
   /** Replace models with the live `/v1/models` list from the connected provider. */
   refreshProviderModels(): Promise<ModelConfig[]>;
   importVsCodeModels(path: string): Promise<ModelConfig[]>;
@@ -277,7 +275,6 @@ function createTauriBackend(): Backend {
     getGateway: () => call("get_gateway"),
     setProvider: (provider, url) => call("set_provider", { provider, url: url ?? null }),
     setGatewayUrl: (url) => call("set_gateway_url", { url }),
-    resetGatewayUrl: () => call("reset_gateway_url"),
     saveApiKey: (key) => call("save_api_key", { key }),
     beginClaudeSignIn: () => call("begin_claude_sign_in"),
     finishClaudeSignIn: () => call("finish_claude_sign_in"),
@@ -290,7 +287,6 @@ function createTauriBackend(): Backend {
     gatewayKeyActivity: (startDate, endDate) => call("gateway_key_activity", { startDate, endDate }),
     listModels: () => call("list_models"),
     saveModels: (models) => call("save_models", { models }),
-    resetModels: () => call("reset_models"),
     refreshProviderModels: () => call("refresh_provider_models"),
     importVsCodeModels: (path) => call("import_vscode_models", { path }),
     testModels: (models) => call("test_models", { models: models ?? null }),

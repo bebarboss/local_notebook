@@ -1,25 +1,20 @@
-// Values from the "Gosoft Agent Gateway • VS Code User Guide". Mirrors src-tauri/src/config.rs.
-import type { ModelConfig } from "./types";
 import { th } from "../i18n/th";
+import type { ProviderOption } from "./types";
 
-export const DEFAULT_GATEWAY_URL = "https://agent-gateway.gosoft.co.th";
-export const MODEL_IDS = ["godev1", "godev2", "godev3", "gothink1", "gothink2", "gothink3"] as const;
+/** The URL to put in the box when a provider is picked: the saved one if it is the provider in use. */
+export function urlForProvider(p: ProviderOption, current: { provider: string; url: string }): string {
+  if (p.urlLocked) return p.defaultUrl;
+  return (p.id === current.provider && current.url) || p.defaultUrl;
+}
 
-export function defaultModels(baseUrl: string = DEFAULT_GATEWAY_URL): ModelConfig[] {
-  return MODEL_IDS.map((id) => ({
-    id,
-    name: id,
-    url: `${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`,
-    toolCalling: true,
-    vision: false,
-    thinking: true,
-    contextWindow: 1_000_000,
-    maxOutputTokens: 64_000,
-    supportsReasoningEffort: ["low", "medium", "high"],
-    reasoningEffortFormat: "chat-completions",
-    enabled: true,
-    hidden: false,
-  }));
+/** Why a typed Gateway URL can't be used, or null. The backend validates again. */
+export function gatewayUrlError(p: ProviderOption | undefined, url: string): string | null {
+  if (!p || p.urlLocked) return null;
+  const u = url.trim();
+  if (!u || u === "https://") return "กรุณาใส่ Gateway URL";
+  const localOk = p.id === "openai-compatible" || p.id === "cloudflare";
+  if (/^https:\/\/[^\s/]+/i.test(u) || (localOk && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(u))) return null;
+  return localOk ? "URL ต้องเป็น https://… หรือ http://127.0.0.1 สำหรับ endpoint ในเครื่อง" : "Gateway URL ต้องขึ้นต้นด้วย https://";
 }
 
 /** Gateway error text per SPEC §3.3. status 0 = network / VPN. */

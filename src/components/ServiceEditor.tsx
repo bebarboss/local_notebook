@@ -16,7 +16,7 @@ export function ServiceEditor({ service, onClose }: { service: Service | null; o
   const [form, setForm] = useState<NewService>(() =>
     service
       ? { name: service.name, code: service.code, color: service.color, folders: [...service.folders], model: service.model, effort: service.effort, topK: service.topK, systemPrompt: service.systemPrompt }
-      : { name: "", code: "", color: SERVICE_COLORS[app.services.length % SERVICE_COLORS.length], folders: [], model: models[0]?.id ?? "godev1", effort: "medium", topK: app.settings.topK, systemPrompt: "" },
+      : { name: "", code: "", color: SERVICE_COLORS[app.services.length % SERVICE_COLORS.length], folders: [], model: models[0]?.id ?? "", effort: "medium", topK: app.settings.topK, systemPrompt: "" },
   );
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);

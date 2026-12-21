@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { RotateCcw } from "lucide-react";
 import { api } from "../lib/api";
 import type { GatewayInfo, ModelConfig, ProviderId, ProviderOption } from "../lib/types";
+import { gatewayUrlError, urlForProvider } from "../lib/gateway";
 import { th } from "../i18n/th";
 import { useApp } from "../state";
 import { ApiKeyField, keyFormatError, ModelList, SecurityNotes, TestTable, useModelTest } from "../components/GatewayForms";
@@ -27,9 +27,7 @@ function stepBlurb(step: number, provider: ProviderId): ReactNode {
     return "ใส่ API key ของ endpoint ที่เลือก";
   }
   if (step === 3) {
-    if (provider === "gosoft") return "โมเดลตามคู่มือ Gosoft — เปิด/ปิดได้ภายหลังใน ตั้งค่า";
-    if (provider === "openai") return "โมเดลเริ่มต้นของ OpenAI — เปิด/ปิดหรือแก้ใน ตั้งค่า ได้ภายหลัง";
-    return "โมเดลเริ่มต้นของ provider นี้ — แก้ชื่อโมเดลใน ตั้งค่า › โมเดล ได้ถ้า endpoint ใช้ id อื่น";
+    return "โมเดลทั้งหมดที่ Provider นี้มี — เปิดเฉพาะตัวที่อยากใช้ เปลี่ยนได้ภายหลังใน ตั้งค่า › โมเดล";
   }
   if (provider === "gosoft") {
     return <>ส่ง <code>Reply exactly: GOSOFT LITELLM OK</code> ไปยังแต่ละโมเดล</>;
@@ -82,13 +80,18 @@ export default function SetupPage() {
   async function pickProvider(id: ProviderId) {
     setProviderId(id);
     const p = providers.find((x) => x.id === id);
-    if (!p) return;
-    if (p.urlLocked) {
-      setUrl(p.defaultUrl);
-    } else if (!url || url === "https://" || providers.some((x) => x.urlLocked && x.defaultUrl === url)) {
-      setUrl(p.defaultUrl === "https://" ? "https://" : p.defaultUrl);
-    }
+    if (p) setUrl(urlForProvider(p, gw ?? { provider: "", url: "" }));
   }
+
+  /** Fill step 3 from the provider. A failure is shown there, where the list can be reloaded. */
+  const loadModels = async () => {
+    try {
+      setModels(await api.refreshProviderModels());
+    } catch (e) {
+      setModels(await api.listModels());
+      setError(`โหลดรายชื่อโมเดลไม่ได้: ${(e as { message: string }).message}`);
+    }
+  };
 
   const next = async () => {
     setError(null);
@@ -97,11 +100,8 @@ export default function SetupPage() {
       if (step === 1) {
         const p = providers.find((x) => x.id === provider);
         const nextUrl = url.trim();
-        if (p && !p.urlLocked) {
-          if (!/^(https:\/\/[^\s/]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)/i.test(nextUrl)) {
-            throw { message: "URL ต้องเป็น https://… หรือ http://127.0.0.1 สำหรับ endpoint ในเครื่อง" };
-          }
-        }
+        const bad = gatewayUrlError(p, nextUrl);
+        if (bad) throw { message: bad };
         const g = await api.setProvider(provider, nextUrl);
         setGw(g);
         setUrl(g.url);
@@ -118,14 +118,10 @@ export default function SetupPage() {
         } else if (!gw?.hasKey) {
           throw { message: "กรุณาใส่ API Key" };
         }
-        try {
-          setModels(await api.refreshProviderModels());
-        } catch {
-          setModels(await api.listModels());
-        }
+        await loadModels();
       } else if (step === 3) {
-        if (!models.some((m) => m.enabled)) throw { message: "เปิดอย่างน้อย 1 โมเดล" };
-        setModels(await api.saveModels(models.map((m) => ({ ...m, hidden: false }))));
+        if (!models.some((m) => m.enabled && !m.hidden)) throw { message: "เปิดอย่างน้อย 1 โมเดล" };
+        setModels(await api.saveModels(models));
       }
       setStep((s) => s + 1);
     } catch (e) {
@@ -171,31 +167,19 @@ export default function SetupPage() {
             <ProviderPicker providers={providers} selected={provider} onSelect={(id) => void pickProvider(id)} />
             <div className="field" style={{ marginTop: 12 }}>
               <label htmlFor="gw-url">Gateway URL</label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  id="gw-url"
-                  className="input mono"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  spellCheck={false}
-                  disabled={selected?.urlLocked}
-                  style={{ flex: 1, minWidth: 0 }}
-                />
-                {selected?.urlLocked ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setUrl(selected.defaultUrl)}
-                    disabled={url === selected.defaultUrl}
-                  >
-                    <RotateCcw size={14} strokeWidth={1.8} aria-hidden="true" />
-                    คืนค่า
-                  </button>
-                ) : null}
-              </div>
+              <input
+                id="gw-url"
+                className="input mono"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://…"
+                spellCheck={false}
+                disabled={selected?.urlLocked}
+              />
               <span className="field-hint">
-                base API: <span className="mono">{url.replace(/\/+$/, "")}/v1</span>
-                {provider === "gosoft" ? " · เข้าถึงได้เฉพาะตอนต่อ VPN บริษัท" : ""}
+                {provider === "gosoft"
+                  ? "ใส่ URL ที่ได้จาก Admin · เข้าถึงได้เฉพาะตอนต่อ VPN บริษัท"
+                  : selected?.urlLocked ? "URL ของ Provider นี้คงที่" : "ใส่ URL ของ endpoint ที่จะใช้"}
               </span>
             </div>
             <div className="field">
@@ -230,11 +214,7 @@ export default function SetupPage() {
                     setGw(g);
                     setKey("");
                     setError(null);
-                    try {
-                      setModels(await api.refreshProviderModels());
-                    } catch {
-                      setModels(await api.listModels());
-                    }
+                    await loadModels();
                     setStep(3);
                   }}
                 />
@@ -252,7 +232,7 @@ export default function SetupPage() {
           <ModelList
             models={models}
             onChange={setModels}
-            editableIds={provider !== "gosoft" && provider !== "openai"}
+            onReload={async () => { setModels(await api.refreshProviderModels()); setError(null); }}
           />
         )}
 

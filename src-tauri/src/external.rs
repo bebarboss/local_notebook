@@ -3,7 +3,7 @@
 
 use crate::chats::SourceRef;
 use crate::commands::{build_prompt, retrieve, AppState, Catalog};
-use crate::config::{self, GatewayConfig, Settings};
+use crate::config::{self, Settings};
 use crate::embed::{Embedder, Source};
 use crate::errors::AppError;
 use crate::knowledge;
@@ -355,8 +355,7 @@ pub async fn ask_docs(
         ));
     }
 
-    let base = GatewayConfig::load().base();
-    let model = config::load_models(&base)
+    let model = config::load_models()
         .into_iter()
         .find(|m| m.id == svc.model)
         .ok_or_else(|| ExtError::new("ERROR", 1, format!("ไม่พบการตั้งค่าโมเดล \"{}\" ของ service นี้", svc.model)))?;
@@ -550,8 +549,7 @@ pub async fn draft_knowledge(service: &str, transcript: &str, mock: bool) -> Res
             ),
         }]
     } else {
-        let base = GatewayConfig::load().base();
-        let model = config::load_models(&base)
+        let model = config::load_models()
             .into_iter()
             .find(|m| m.id == svc.model)
             .ok_or_else(|| ExtError::new("ERROR", 1, format!("ไม่พบการตั้งค่าโมเดล \"{}\"", svc.model)))?;

@@ -205,6 +205,8 @@ export interface ModelConfig {
   enabled: boolean;
   /** hidden after failing the connection test */
   hidden: boolean;
+  /** typed in by the user — kept when the list is reloaded from the provider */
+  manual?: boolean;
 }
 
 /** Setup / Settings provider row — BotAsk catalogue + Gosoft (API key / endpoint only). */
@@ -224,7 +226,7 @@ export interface ProviderOption {
   name: string;
   summary: string;
   defaultUrl: string;
-  /** URL is fixed for named providers; editable for openai-compatible / Cloudflare. */
+  /** URL is fixed for named providers; typed by the user for the company Gateway / openai-compatible / Cloudflare. */
   urlLocked: boolean;
 }
 
@@ -233,7 +235,6 @@ export interface GatewayInfo {
   groupName: string;
   displayName: string;
   url: string;
-  defaultUrl: string;
   apiType: string;
   hasKey: boolean;
   keyLast4: string | null;
