@@ -25,7 +25,28 @@ pub fn is_follow_up(question: &str, has_history: bool) -> bool {
         return false;
     }
     let q = question.trim().to_lowercase();
-    q.chars().count() < 60 || MARKERS.iter().any(|m| q.contains(m))
+    q.chars().count() < 60 || MARKERS.iter().any(|m| q.contains(m)) || looks_like_result(question)
+}
+
+/// Text pasted from a query tool (rows in columns, "n rows selected", an ORA- error) rather than
+/// a question: the output of SQL an earlier answer gave.
+pub fn looks_like_result(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if ["rows selected", "row selected", "no rows selected", "rows affected", "แถวที่เลือก"].iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    if text.contains("ORA-") && text.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.len() < 3 {
+        return false;
+    }
+    let tabular = lines
+        .iter()
+        .filter(|l| l.contains('\t') || l.matches('|').count() >= 2 || l.contains("   ") || (l.len() >= 3 && l.chars().all(|c| matches!(c, '-' | '+' | '|' | ' ' | '='))))
+        .count();
+    tabular >= 2 && tabular * 2 >= lines.len()
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -48,7 +69,7 @@ pub fn rewrite_prompt(history: &[(String, String)], question: &str) -> Vec<ChatM
              - ถ้าคำถามล่าสุดเปลี่ยนเรื่อง หรือเข้าใจได้ในตัวอยู่แล้ว ให้ตอบคำถามเดิม\n\
              - ห้ามตอบคำถาม ตอบเฉพาะคำค้นบรรทัดเดียว ภาษาเดียวกับคำถาม ไม่เกิน 200 ตัวอักษร",
         ),
-        ChatMessage::new("user", format!("บทสนทนา:\n{convo}คำถามล่าสุด: {question}\n\nคำค้น:")),
+        ChatMessage::new("user", format!("บทสนทนา:\n{convo}คำถามล่าสุด: {}\n\nคำค้น:", cut(question, 1500))),
     ]
 }
 
@@ -127,6 +148,20 @@ mod tests {
         let long = "ผู้จัดการร้านส่งใบลาในระบบ PeopleSoft แต่รายการไปขึ้นรออนุมัติที่ผู้จัดการเขตแทนที่จะเป็น FC ต้องดูตารางไหน";
         assert!(!is_follow_up(long, true), "long and standalone");
         assert!(is_follow_up(&format!("{long} แบบเดียวกับข้างบน"), true), "long but points back");
+    }
+
+    #[test]
+    fn pasted_results_are_follow_ups() {
+        let tab = "EMPLID\tHR_STATUS\tEFFDT\n0099902\tA\t2026-12-01\n0099902\tI\t2026-12-05";
+        let plus = "EMPLID     HR_STATUS EFFDT\n---------- --------- ----------\n0099902    A         01-DEC-26\n\n1 row selected.";
+        let grid = "| EMPLID | HR_STATUS |\n|---|---|\n| 0099902 | A |";
+        for t in [tab, plus, grid, "ORA-00942: table or view does not exist"] {
+            assert!(looks_like_result(t), "{t}");
+        }
+        assert!(is_follow_up(&format!("{tab}\n{tab}\n{tab}\n{tab}\n{tab}"), true), "long, but a result");
+        for t in ["พนักงาน 99902 ลาออกแล้วแต่ยัง Active ช่วยหาสาเหตุ", "ข้อ 1\nข้อ 2\nข้อ 3"] {
+            assert!(!looks_like_result(t), "{t}");
+        }
     }
 
     #[test]

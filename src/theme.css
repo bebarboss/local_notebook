@@ -345,6 +345,14 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--code); col
 .agent-steps { display: flex; flex-direction: column; gap: 3px; margin: 0 0 10px; padding-left: 2px; border-left: 2px solid var(--border); }
 .agent-step { display: flex; align-items: center; gap: 6px; padding-left: 8px; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .agent-step svg { flex: none; }
+/* a case the AI closed: offer to keep it as a knowledge note */
+.case-closed {
+  display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; padding: 10px 12px;
+  border-radius: 10px; background: var(--ok-bg); color: var(--ok-text); font-size: 13px; line-height: 1.5;
+}
+.case-closed svg { flex: none; }
+.case-closed span { flex: 1; }
+.case-closed .btn { flex: none; min-height: 32px; }
 /* coding-mode plan checklist (MessageList PlanChecklist) */
 .plan-list { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--code); }
 .plan-head { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }

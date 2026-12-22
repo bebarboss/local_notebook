@@ -40,6 +40,7 @@ pub mod secrets;
 pub mod services;
 pub mod share;
 pub mod sql_lane;
+pub mod sql_schema;
 pub mod store;
 pub mod updater;
 pub mod websearch;

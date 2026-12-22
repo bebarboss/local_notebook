@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookMarked, BookOpen, Code2, Copy, Check, Circle, CircleAlert, CircleDot, Download, FileDown, FileSymlink, Globe, RotateCcw, Search, SkipForward, Terminal } from "lucide-react";
+import { BookMarked, BookOpen, Code2, Copy, Check, Circle, CircleAlert, CircleCheck, CircleDot, Database, Download, FileDown, FileSymlink, GitMerge, Globe, RotateCcw, Search, ShieldCheck, SkipForward, Terminal, Wrench } from "lucide-react";
 import type { AgentStep, CodeChange, CodePermissionRequest, ExportFormat, Message, PlanStep, Source } from "../lib/types";
 import { th } from "../i18n/th";
 import { api } from "../lib/api";
@@ -65,6 +65,16 @@ function stepText(s: AgentStep): string {
       return s.found > 0
         ? `ค้นเอกสารเพิ่ม: ${s.detail || "…"} · ได้ ${s.found} ท่อนใหม่`
         : `ค้นเอกสารเพิ่ม: ${s.detail || "…"} · ไม่พบท่อนใหม่`;
+    case "tableopen":
+      return s.found > 0 ? `เปิดโครงสร้างตาราง: ${s.detail}` : `ไม่พบตาราง: ${s.detail}`;
+    case "tablefind":
+      return s.found > 0 ? `หาตารางเรื่อง: ${s.detail} · เจอ ${s.found} ตาราง` : `หาตารางเรื่อง: ${s.detail} · ไม่พบ`;
+    case "tablejoin":
+      return s.found > 0 ? `ดูการเชื่อมตาราง: ${s.detail}` : `ดูการเชื่อมตาราง: ${s.detail} · ไม่พบ`;
+    case "sqlcheck":
+      return `ตรวจ SQL กับโครงสร้างตาราง: ${s.detail} · ผ่าน ${s.found}`;
+    case "sqlfix":
+      return `แก้ SQL ที่ตรวจไม่ผ่าน: ${s.detail}`;
     case "done":
       return "เสร็จแล้ว";
     case "error": {
@@ -93,7 +103,11 @@ function stepIcon(kind: string) {
   if (kind === "websearch" || kind === "webread") return <Globe {...p} />;
   if (kind === "coderun" || kind === "codeblocked") return <Terminal {...p} />;
   if (kind === "codeskip") return <SkipForward {...p} />;
-  if (kind === "docsearch") return <Search {...p} />;
+  if (kind === "docsearch" || kind === "tablefind") return <Search {...p} />;
+  if (kind === "tableopen") return <Database {...p} />;
+  if (kind === "tablejoin") return <GitMerge {...p} />;
+  if (kind === "sqlcheck") return <ShieldCheck {...p} />;
+  if (kind === "sqlfix") return <Wrench {...p} />;
   if (kind.startsWith("code")) return <Code2 {...p} />;
   if (kind === "done") return <Check {...p} />;
   if (kind === "error") return <CircleAlert {...p} />;
@@ -281,6 +295,11 @@ function ExportButton({ content, suggestedName }: { content: string; suggestedNa
   );
 }
 
+/** The answer ends a case: the AI writes "✅ ปิดเคส: …" only once the data confirmed the cause. */
+export function caseClosed(content: string): boolean {
+  return /^\s*✅\s*ปิดเคส/m.test(content);
+}
+
 // sources are reached through the numbered citations inside the answer only
 function AiMsg({ msg, onRetry, retryDisabled, onSaveKnowledge, suggestedName }: { msg: Message; onRetry: () => void; retryDisabled: boolean; onSaveKnowledge?: () => void; suggestedName: string }) {
   const [copied, setCopied] = useState(false);
@@ -309,6 +328,15 @@ function AiMsg({ msg, onRetry, retryDisabled, onSaveKnowledge, suggestedName }: 
       <AgentSteps steps={msg.steps} />
       {msg.changes && msg.changes.items.length > 0 && <CodeChanges chatId={msg.chatId} messageId={msg.id} items={msg.changes.items} />}
       {msg.content && <Markdown text={msg.content} sources={msg.sources} />}
+      {onSaveKnowledge && caseClosed(msg.content) && (
+        <div className="case-closed" role="note">
+          <CircleCheck size={16} strokeWidth={1.8} aria-hidden="true" />
+          <span>ปิดเคสได้แล้ว บันทึกเป็นความรู้ไว้ ครั้งหน้าเจออาการเดียวกัน ระบบจะหยิบวิธีนี้มาใช้ก่อน</span>
+          <button className="btn" onClick={onSaveKnowledge}>
+            <BookMarked size={14} strokeWidth={1.8} aria-hidden="true" />บันทึกเป็นความรู้
+          </button>
+        </div>
+      )}
       {msg.error && <ErrorState message={msg.error} />}
       <div className="ai-meta">
         <button

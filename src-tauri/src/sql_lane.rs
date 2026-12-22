@@ -20,7 +20,8 @@ const BY_MEANING: usize = 4;
 const BY_MEANING_NAMED: usize = 2;
 /// A description this short is sent from its start (keys and columns), not just the matched chunk.
 const WHOLE_FILE_CHUNKS: i64 = 20;
-pub const NAMED_CAP: usize = 6000;
+/// Long enough for PS_JOB (about 11,000 characters); the AI can open a longer one whole (`open_table`).
+pub const NAMED_CAP: usize = 12_000;
 const MEANING_CAP: usize = 3000;
 
 /// Is the question about tables, columns or SQL?
@@ -50,6 +51,20 @@ pub fn table_names(question: &str) -> Vec<String> {
     out
 }
 
+/// Words the question may use for a table: `PS_JOB`-like names, and upper-case words without
+/// `_` (`JOB`, `NAMES`) — those count only when a table file has that name (see `must_have`).
+fn candidate_names(question: &str) -> Vec<String> {
+    let mut out = table_names(question);
+    for w in question.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        if w.len() >= 3 && !w.contains('_') && w.starts_with(|c: char| c.is_ascii_uppercase()) && w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+            if !out.iter().any(|o| o == w) {
+                out.push(w.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// The service's folders called `SQL`.
 pub fn folders(svc: &Service) -> Vec<String> {
     svc.folders
@@ -70,14 +85,21 @@ pub fn in_sql_folder(path: &str) -> bool {
 pub fn must_have(question: &str, paths: &[&str]) -> Vec<String> {
     let name_of = |p: &str| p.rsplit(['\\', '/']).next().unwrap_or_default().to_string();
     let mut out: Vec<String> = paths.iter().filter(|p| name_of(p).starts_with("สารบัญ")).take(1).map(|p| p.to_string()).collect();
-    for table in table_names(question).into_iter().take(MAX_NAMED) {
+    let mut named = 0;
+    for table in candidate_names(question) {
+        if named == MAX_NAMED {
+            break;
+        }
         let found = paths.iter().find(|p| {
             let name = name_of(p).to_uppercase();
             let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
             stem.strip_prefix("PS_").unwrap_or(stem) == table
         });
         if let Some(p) = found {
-            out.push(p.to_string());
+            if !out.iter().any(|o| o == p) {
+                out.push(p.to_string());
+                named += 1;
+            }
         }
     }
     out
@@ -177,6 +199,10 @@ mod tests {
         let paths = ["E:\\SQL\\JOB_JR.md", "E:\\SQL\\PS_JOB.md", "E:\\SQL\\DEPT_TBL.md", "E:\\SQL\\สารบัญตาราง.md"];
         assert_eq!(must_have("PS_DEPT_TBL กับ PS_JOB", &paths), [paths[3], paths[2], paths[1]]);
         assert_eq!(must_have("แผนกเก็บในตารางไหน", &paths), [paths[3]]);
+        // a table named without `_`: only upper case, and only when the file is there
+        assert_eq!(must_have("ใช้ SQL กับตาราง JOB และ DEPT_TBL", &paths), [paths[3], paths[2], paths[1]]);
+        assert_eq!(must_have("ดู job ของพนักงาน", &paths), [paths[3]]);
+        assert_eq!(must_have("ตาราง HRM SQL PDPA OT", &paths), [paths[3]], "upper-case words that are no table");
     }
 
     #[test]
