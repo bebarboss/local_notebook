@@ -621,30 +621,3 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--code); col
 .note-card[data-off] { opacity: .55; }
 .cite.note { background: var(--ok-bg); color: var(--ok-text); display: inline-flex; align-items: center; gap: 3px; }
 .ctx-menu { position: fixed; }
-
-/* ---------- real databases (QueryRun.tsx, DatabasesPanel.tsx, Composer DatabasePicker) ---------- */
-.db-card { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.db-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.db-card-head .icon-btn { margin: -6px -8px -6px 0; }
-.db-card .form-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
-/* the run button sits in the corner of a SQL block, left of copy */
-.code-run {
-  position: absolute; top: 6px; right: 38px; z-index: 1; display: inline-flex; align-items: center; gap: 5px;
-  min-height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
-  color: var(--accent-text); font-size: 12px; font-weight: 600; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.code-run:hover { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
-.code-block:has(.code-run) pre { padding-top: 38px; }
-/* the run panel: same frame as the plan and permission boxes */
-.query-panel { display: flex; flex-direction: column; gap: 12px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--code); font-size: 13px; }
-.query-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: -4px -6px -4px 0; }
-.query-head svg { flex: none; color: var(--accent-text); }
-.query-db { color: var(--accent-text); }
-.query-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.query-label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.query-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 11px; }
-.query-panel > .btn { align-self: flex-start; }
-.query-input { background: var(--surface); font-size: 12.5px; }
-.query-panel pre.query-sql { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface); font-size: 12.5px; white-space: pre; }
-.query-table { max-height: 360px; overflow: auto; margin: 0; background: var(--surface); }
-.query-table th { position: sticky; top: 0; }

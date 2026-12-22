@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { BookMarked, Download, FolderInput, FolderOpen, FolderPlus, RefreshCw, Trash2 } from "lucide-react";
 import { api, type NewService } from "../lib/api";
-import type { Effort, KnowledgeInfo, Service, ServiceDatabases } from "../lib/types";
+import type { Effort, KnowledgeInfo, Service } from "../lib/types";
 import { th } from "../i18n/th";
 import { formatBytes, useApp, visibleModels } from "../state";
 import { ConfirmDialog, Modal, Switch } from "./ui";
 import { SharePanel } from "./SharePanel";
-import { DatabasesPanel } from "./DatabasesPanel";
 
 // All have white-text contrast >= 4.5:1
 export const SERVICE_COLORS = ["#1F4FD1", "#B45309", "#0F766E", "#7C3AED", "#BE123C", "#0E7490", "#4D7C0F", "#475569"];
@@ -26,10 +25,6 @@ export function ServiceEditor({ service, onClose }: { service: Service | null; o
   const [deleteChats, setDeleteChats] = useState(false);
   const [knowledgeDir, setKnowledgeDir] = useState(service?.knowledgeDir ?? "");
   const [kinfo, setKinfo] = useState<KnowledgeInfo | null>(null);
-  const [databases, setDatabases] = useState<ServiceDatabases | null>(null);
-  useEffect(() => {
-    if (service) api.serviceDatabases(service.id).then(setDatabases).catch((e) => setError((e as { message: string }).message));
-  }, [service]);
   useEffect(() => {
     if (service) api.knowledgeInfo(service.id).then(setKinfo).catch(() => {});
   }, [service]);
@@ -44,7 +39,6 @@ export function ServiceEditor({ service, onClose }: { service: Service | null; o
     setError(null);
     try {
       const payload = { ...form, name: form.name.trim(), code: form.code.trim().toUpperCase() };
-      if (service && databases) setDatabases(await api.saveServiceDatabases(service.id, databases));
       const saved = service ? await api.updateService({ ...service, ...payload, knowledgeDir }) : await api.createService(payload);
       await app.refreshServices();
       onClose(saved);
@@ -142,8 +136,6 @@ export function ServiceEditor({ service, onClose }: { service: Service | null; o
             </div>
           </div>
         )}
-
-        {service && databases && <DatabasesPanel value={databases} onChange={setDatabases} />}
 
         <div className="form-grid">
           <div className="field">

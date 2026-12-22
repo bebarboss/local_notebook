@@ -40,8 +40,6 @@ pub mod secrets;
 pub mod services;
 pub mod share;
 pub mod sql_lane;
-pub mod sql_guard;
-pub mod databases;
 pub mod store;
 pub mod updater;
 pub mod websearch;
@@ -212,10 +210,6 @@ pub fn run() {
             commands::undo_code_changes,
             commands::resolve_code_permission,
             commands::export_answer,
-            commands::get_service_databases,
-            commands::save_service_databases,
-            commands::prepare_query,
-            commands::parse_query_result,
             commands::open_project_folder,
             commands::open_in_editor,
             commands::stop_generation,

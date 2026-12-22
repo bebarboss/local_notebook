@@ -496,36 +496,6 @@ export interface AskRequest {
   code?: boolean;
   /** the project folder the coding agent may read/edit (required when `code` is on) */
   projectDir?: string | null;
-  /** docs chat only: the real database the answer's SQL should be written for */
-  databaseId?: string | null;
-  /** docs chat only: a query result to explain instead of searching documents */
-  queryResult?: { databaseId: string; sql: string; table: QueryTable };
-}
-
-export type DatabaseKind = "oracle" | "sqlserver" | "postgres" | "mysql";
-
-/** a real database of a service; kept on this PC only */
-export interface Database {
-  /** empty until first saved */
-  id: string;
-  name: string;
-  kind: DatabaseKind;
-  /** the model may read result rows */
-  sendToAi: boolean;
-  maxRows: number;
-}
-
-export interface ServiceDatabases {
-  enabled: boolean;
-  items: Database[];
-}
-
-export interface QueryTable {
-  columns: string[];
-  rows: string[][];
-  truncated: boolean;
-  /** the text was a database error, not a result */
-  error: string | null;
 }
 
 export interface AskStarted {

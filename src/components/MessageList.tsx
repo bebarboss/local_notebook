@@ -5,7 +5,6 @@ import { th } from "../i18n/th";
 import { api } from "../lib/api";
 import { initials, useApp } from "../state";
 import { Markdown } from "./Markdown";
-import { QueryContext } from "./QueryRun";
 import { ChangesList } from "./ChangesList";
 import { ErrorState } from "./ui";
 
@@ -187,10 +186,7 @@ export function MessageList({
           {streaming.permission && <PermissionPrompt req={streaming.permission} onResolve={onResolvePermission} />}
           {streaming.changes && <ChangesList changes={streaming.changes} />}
           {streaming.content ? (
-            // no run button yet: this block is replaced when the answer is done, and would lose what was typed
-            <QueryContext.Provider value={null}>
-              <Markdown text={streaming.content} sources={streaming.sources} trailing={<span className="caret" aria-hidden="true" />} />
-            </QueryContext.Provider>
+            <Markdown text={streaming.content} sources={streaming.sources} trailing={<span className="caret" aria-hidden="true" />} />
           ) : !streaming.error ? (
             <div className="ai-text muted" style={{ fontSize: 14 }}>
               {streaming.sources.length

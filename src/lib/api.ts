@@ -17,8 +17,6 @@ import type {
   ChatChanges,
   ChatPlan,
   CodePermissionRequest,
-  QueryTable,
-  ServiceDatabases,
   ChatDone,
   ChatSources,
   ChatStep,
@@ -144,12 +142,6 @@ export interface Backend {
   createService(s: NewService): Promise<Service>;
   updateService(s: Service): Promise<Service>;
   deleteService(id: string, deleteChats: boolean): Promise<void>;
-  /** real databases of a service (this PC only) */
-  serviceDatabases(serviceId: string): Promise<ServiceDatabases>;
-  saveServiceDatabases(serviceId: string, data: ServiceDatabases): Promise<ServiceDatabases>;
-  /** check a query; returns the read-only, row-limited text to run */
-  prepareQuery(serviceId: string, databaseId: string, sql: string): Promise<string>;
-  parseQueryResult(serviceId: string, databaseId: string, text: string): Promise<QueryTable>;
   listDocuments(serviceId: string): Promise<DocItem[]>;
   addDocuments(serviceId: string, paths: string[]): Promise<void>;
   removeDocument(serviceId: string, docId: number): Promise<void>;
@@ -303,10 +295,6 @@ function createTauriBackend(): Backend {
     createService: (service) => call("create_service", { service }),
     updateService: (service) => call("update_service", { service }),
     deleteService: (id, deleteChats) => call("delete_service", { id, deleteChats }),
-    serviceDatabases: (serviceId) => call("get_service_databases", { serviceId }),
-    saveServiceDatabases: (serviceId, data) => call("save_service_databases", { serviceId, data }),
-    prepareQuery: (serviceId, databaseId, sql) => call("prepare_query", { serviceId, databaseId, sql }),
-    parseQueryResult: (serviceId, databaseId, text) => call("parse_query_result", { serviceId, databaseId, text }),
     listDocuments: (serviceId) => call("list_documents", { serviceId }),
     addDocuments: (serviceId, paths) => call("add_documents", { serviceId, paths }),
     removeDocument: (serviceId, docId) => call("remove_document", { serviceId, docId }),

@@ -3,7 +3,7 @@ import { FolderOpen, Menu, Plus } from "lucide-react";
 import type { Effort } from "../lib/types";
 import { api } from "../lib/api";
 import { th } from "../i18n/th";
-import { useApp, useDatabases, visibleModels } from "../state";
+import { useApp, visibleModels } from "../state";
 import { Composer } from "../components/Composer";
 import { CodeBadge, SkeletonList } from "../components/ui";
 
@@ -21,9 +21,6 @@ export default function NewChatPage({ onMenu, general = false, coding = false }:
   const mountedActive = useRef(activeServiceId);
 
   const svc = services.find((s) => s.id === picked) ?? null;
-  const databases = useDatabases(svc?.id ?? null);
-  const [databaseId, setDatabaseId] = useState<string | null>(null);
-  const database = databases.find((d) => d.id === databaseId) ?? null;
 
   const pick = (id: string) => {
     const s = services.find((x) => x.id === id);
@@ -155,11 +152,8 @@ export default function NewChatPage({ onMenu, general = false, coding = false }:
           }
           if (!svc) return;
           await app.updateSettings({ lastServiceId: svc.id });
-          go({ name: "chat", chatId: "new", initial: { chatId: null, serviceId: svc.id, question: q, model, effort, mode: "docs", allServices, attachments: atts, databaseId: database?.id ?? null } });
+          go({ name: "chat", chatId: "new", initial: { chatId: null, serviceId: svc.id, question: q, model, effort, mode: "docs", allServices, attachments: atts } });
         }}
-        databases={databases}
-        databaseId={database?.id ?? null}
-        onDatabaseChange={setDatabaseId}
         onPickFiles={api.pickFiles}
         onSavePastedImage={api.savePastedImage}
         web={web}

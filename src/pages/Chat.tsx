@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Code2, FileText, Menu, MessageCircle } from "lucide-react";
 import { api } from "../lib/api";
 import type { AskRequest, Chat as ChatT, Effort, Message } from "../lib/types";
 import { th } from "../i18n/th";
-import { useApp, useDatabases, visibleModels } from "../state";
+import { useApp, visibleModels } from "../state";
 import { Composer } from "../components/Composer";
 import { DocPanel } from "../components/DocPanel";
 import { MessageList, type StreamingState } from "../components/MessageList";
-import { QueryContext } from "../components/QueryRun";
 import { KnowledgeDialog } from "../components/KnowledgeDialog";
 import { ErrorState, Skeleton } from "../components/ui";
 
@@ -36,9 +35,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
 
   const serviceId = chat?.serviceId ?? initial?.serviceId ?? null;
   const service = services.find((s) => s.id === serviceId) ?? null;
-  const databases = useDatabases(serviceId);
-  const [databaseId, setDatabaseId] = useState<string | null>(initial?.databaseId ?? null);
-  const database = databases.find((d) => d.id === databaseId) ?? null;
   const mode = chat?.mode ?? initial?.mode ?? "docs";
   const docsMode = mode === "docs";
   const codeMode = mode === "code";
@@ -86,7 +82,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
     setAskError(null);
     setModel(initial?.model ?? "");
     setAllServices(initial?.allServices ?? false);
-    setDatabaseId(initial?.databaseId ?? null);
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
@@ -117,7 +112,7 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
       const req: AskRequest = {
         chatId: existingId,
         serviceId, question, model, effort, mode, allServices,
-        web: mode === "chat" ? web : false, code: codeMode, projectDir: codeMode ? projectFolder : null, databaseId: docsMode ? database?.id ?? null : null, ...override,
+        web: mode === "chat" ? web : false, code: codeMode, projectDir: codeMode ? projectFolder : null, ...override,
         requestId,
       };
       setAskError(null);
@@ -140,7 +135,7 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
         if (err.code === "gateway_unreachable") app.recheckGateway();
       }
     },
-    [serviceId, docsMode, codeMode, mode, chat, chatId, model, effort, allServices, web, projectFolder, database?.id, bumpChats, go, app, startLive, failLive],
+    [serviceId, docsMode, codeMode, mode, chat, chatId, model, effort, allServices, web, projectFolder, bumpChats, go, app, startLive, failLive],
   );
 
   // first question coming from NewChat
@@ -167,12 +162,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
       setShowDocs(true);
     }
   };
-
-  const busy = !!stream && !stream.error;
-  const query = useMemo(
-    () => (serviceId && database ? { serviceId, database, busy: busy || !!sendBlocked, ask: send } : null),
-    [serviceId, database, busy, sendBlocked, send],
-  );
 
   const title = chat?.title ?? initial?.question.slice(0, 40) ?? "";
 
@@ -221,7 +210,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
               </div>
             )}
             {messages && (
-              <QueryContext.Provider value={query}>
               <MessageList
                 messages={messages}
                 streaming={stream}
@@ -230,7 +218,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
                 onSaveKnowledge={docsMode && chat && !(stream && !stream.error) ? (id) => setKnowledgeUpto(id) : undefined}
                 onResolvePermission={stream?.permission ? (allow) => app.answerPermission(chatId, stream.permission!.requestId, allow) : undefined}
               />
-              </QueryContext.Provider>
             )}
             {stream?.error && (
               <div style={{ marginTop: -8, marginBottom: 12 }}>
@@ -255,9 +242,6 @@ export default function ChatPage({ chatId, initial, onMenu }: { chatId: string; 
           onSend={(q, atts) => send(q, atts && atts.length ? { attachments: atts } : undefined)}
           onStop={() => activeStream?.requestId && api.stop(activeStream.requestId)}
           onAddDocs={docsMode ? addDocs : undefined}
-          databases={databases}
-          databaseId={database?.id ?? null}
-          onDatabaseChange={setDatabaseId}
           onPickFiles={api.pickFiles}
           onSavePastedImage={api.savePastedImage}
           web={web}

@@ -62,8 +62,6 @@ uuid = { version = "1", features = ["v4"] }
 # docask-cli argument parsing
 clap = { version = "4.5", features = ["derive"] }
 regex = "1"
-# queries for real databases are parsed and re-written before they may be run (sql_guard.rs)
-sqlparser = "0.64"
 once_cell = "1"
 # web research (DuckDuckGo): parse the SERP/pages and decode result links
 scraper = "0.20"

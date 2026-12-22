@@ -14,7 +14,6 @@ import type {
   PlanStep,
   Service,
   RerankStatus,
-  ServiceDatabases,
   ServiceStats,
   Settings,
   Source,
@@ -148,7 +147,6 @@ export function createMockBackend(): Backend {
   let pendingLink: { url: string; token: string } | null = null;
   let embedServer = { url: "", hasToken: false, tokenLast4: null as string | null, builtin: false, tokenLocked: false, owner: false };
   let embedding: EmbeddingStatus = { model: "bge-m3", ready: true, path: "%APPDATA%\\DocAsk\\models\\bge-m3", sizeBytes: 568e6 };
-  const databases: Record<string, ServiceDatabases> = {};
   const streams = new Map<string, { stopped: boolean }>();
   let updateAvailable = false;
   let reranker: RerankStatus & { model: "mmarco-mMiniLMv2-L12" } = { model: "mmarco-mMiniLMv2-L12", ready: false, path: "%APPDATA%\\DocAsk\\models\\mmarco-mMiniLMv2-L12", sizeBytes: null };
@@ -342,22 +340,6 @@ export function createMockBackend(): Backend {
       docs[s.id] = [];
       emit("services-changed", null);
       return clone(s);
-    },
-    serviceDatabases: async (sid) => clone(databases[sid] ?? { enabled: false, items: [] }),
-    saveServiceDatabases: async (sid, data) => {
-      if (data.items.some((d) => !d.name.trim())) throw { code: "invalid", message: "ใส่ชื่อฐานข้อมูลให้ครบ" };
-      databases[sid] = { enabled: data.enabled, items: data.items.map((d) => ({ ...d, id: d.id || crypto.randomUUID() })) };
-      return clone(databases[sid]);
-    },
-    prepareQuery: async (_sid, _db, sql) => {
-      if (sql.includes("{")) throw { code: "sql_blocked", message: "ยังมีค่าที่ต้องแทน เช่น {EMPLID} — แก้เป็นค่าจริงก่อน" };
-      if (!/^\s*(select|with)\b/i.test(sql)) throw { code: "sql_blocked", message: "รันได้เฉพาะ SELECT — คำสั่งอื่นอาจแก้ข้อมูล" };
-      return `SELECT * FROM (\n${sql.trim()}\n) WHERE ROWNUM <= 1000`;
-    },
-    parseQueryResult: async (_sid, _db, text) => {
-      if (/^ORA-/.test(text)) return { columns: [], rows: [], truncated: false, error: text };
-      const [head, ...rows] = text.trim().split(/\r?\n/).map((l) => l.split(l.includes("\t") ? "\t" : ","));
-      return { columns: head, rows, truncated: false, error: null };
     },
     updateService: async (s) => {
       const i = services.findIndex((x) => x.id === s.id);
