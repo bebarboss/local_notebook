@@ -1,5 +1,6 @@
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, Code2, Database as DbIcon, ExternalLink, FolderOpen, Globe, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Code2, Database as DbIcon, ExternalLink, FolderOpen, Globe, Paperclip, Plus, Square, X } from "lucide-react";
+import { usePopover } from "./ui";
 import type { Database, Effort, ModelConfig, Service } from "../lib/types";
 import { th } from "../i18n/th";
 import { ModelPicker } from "./ModelPicker";
@@ -211,13 +212,7 @@ export function Composer({
             </button>
           )}
           {docsMode && !!databases?.length && onDatabaseChange && (
-            <label className="scope-btn" data-on={!!databaseId} title="ให้ AI เขียน SQL สำหรับฐานข้อมูลนี้ และมีปุ่มรันใต้ SQL (คุณเป็นคนรันเอง)">
-              <DbIcon size={14} strokeWidth={2} aria-hidden="true" />
-              <select aria-label="ข้อมูลจริง" value={databaseId ?? ""} onChange={(e) => onDatabaseChange(e.target.value || null)}>
-                <option value="">ข้อมูลจริง: ปิด</option>
-                {databases.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-            </label>
+            <DatabasePicker databases={databases} databaseId={databaseId ?? null} onChange={onDatabaseChange} disabled={disabled} />
           )}
           <span className="spacer" />
           <ModelPicker models={models} model={model} effort={effort} onChange={onModelChange} disabled={disabled} />
@@ -233,6 +228,35 @@ export function Composer({
         </div>
       </form>
       <span className="composer-hint">{blockReason ?? (!docsMode && code ? "โหมดเขียนโค้ด — ผู้ช่วยแก้ไฟล์ในโฟลเดอร์ที่เลือกโดยตรง (มีปุ่มย้อนกลับ)" : !docsMode && web ? "ค้นเว็บสาธารณะ — คำค้นถูกส่งออกอินเทอร์เน็ต (DuckDuckGo)" : hint ?? defaultHint)}</span>
+    </div>
+  );
+}
+
+/** "ข้อมูลจริง": which real database the answer's SQL is written for; a menu like the model picker. */
+function DatabasePicker({ databases, databaseId, onChange, disabled }: { databases: Database[]; databaseId: string | null; onChange: (id: string | null) => void; disabled?: boolean }) {
+  const pop = usePopover();
+  const current = databases.find((d) => d.id === databaseId);
+  const pick = (id: string | null) => { onChange(id); pop.setOpen(false); };
+  return (
+    <div ref={pop.ref} style={{ position: "relative" }}>
+      <button type="button" className="scope-btn" aria-pressed={!!current} aria-haspopup="menu" aria-expanded={pop.open} disabled={disabled}
+        title="ให้ AI เขียน SQL สำหรับฐานข้อมูลนี้ และมีปุ่มรันที่มุมบล็อก SQL (คุณเป็นคนรันเอง)" onClick={() => pop.setOpen(!pop.open)}>
+        <DbIcon size={14} strokeWidth={2} aria-hidden="true" />
+        <span className="ellipsis" style={{ maxWidth: 160 }}>ข้อมูลจริง: {current ? current.name : "ปิด"}</span>
+        <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+      </button>
+      {pop.open && (
+        <div className="popover" role="menu" aria-label="ข้อมูลจริง" style={{ left: 0, bottom: 42, width: 240 }}>
+          <div className="menu-label">ข้อมูลจริง</div>
+          <button role="menuitemradio" aria-checked={!current} className="menu-item" onClick={() => pick(null)}>ปิด — ตอบจากเอกสารอย่างเดียว</button>
+          <div className="menu-sep" />
+          {databases.map((d) => (
+            <button key={d.id} role="menuitemradio" aria-checked={d.id === current?.id} className="menu-item" onClick={() => pick(d.id)}>
+              <DbIcon size={14} strokeWidth={1.8} aria-hidden="true" /><span className="ellipsis">{d.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

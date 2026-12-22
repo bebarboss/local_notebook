@@ -1,7 +1,7 @@
 // "รันกับ <ฐานข้อมูล>" under a SQL block: check the query, let the user run it where the database is
 // reachable, and bring the result back. DocAsk itself connects to nothing.
 import { createContext, useContext, useState } from "react";
-import { Check, Copy, Database as DbIcon, FileUp, Sparkles } from "lucide-react";
+import { Check, Copy, Database as DbIcon, FileUp, Play, Sparkles, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { AskRequest, Database, ExportFormat, QueryTable } from "../lib/types";
 import { DATABASE_KINDS } from "./DatabasesPanel";
@@ -23,19 +23,23 @@ function toMarkdown(t: QueryTable): string {
   return [row(t.columns), `|${t.columns.map(() => " --- |").join("")}`, ...t.rows.map(row)].join("\n");
 }
 
-export function QueryRun({ sql }: { sql: string }) {
+/** The run button in the corner of a SQL block, beside copy (only while a database is chosen). */
+export function RunButton({ onClick }: { onClick: () => void }) {
   const ctx = useContext(QueryContext);
-  const [open, setOpen] = useState(false);
   if (!ctx) return null;
-  if (!open) {
-    return (
-      <button type="button" className="btn query-open" onClick={() => setOpen(true)}>
-        <DbIcon size={14} strokeWidth={2} aria-hidden="true" /> รันกับ {ctx.database.name}
-      </button>
-    );
-  }
+  return (
+    <button type="button" className="code-run" title={`ตรวจ SQL นี้แล้วรันกับ ${ctx.database.name}`} onClick={onClick}>
+      <Play size={12} strokeWidth={2.2} aria-hidden="true" /> รันกับ {ctx.database.name}
+    </button>
+  );
+}
+
+/** Below the SQL block once its run button was pressed. */
+export function QueryRun({ sql, onClose }: { sql: string; onClose: () => void }) {
+  const ctx = useContext(QueryContext);
+  if (!ctx) return null;
   // a different database is a different run: never show one database's rows under another's name
-  return <QueryPanel key={ctx.database.id} sql={sql} onClose={() => setOpen(false)} />;
+  return <QueryPanel key={ctx.database.id} sql={sql} onClose={onClose} />;
 }
 
 function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
@@ -76,13 +80,14 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
   return (
     <div className="query-panel" role="group" aria-label={`รันกับ ${database.name}`}>
       <div className="query-head">
-        <span><DbIcon size={14} strokeWidth={2} aria-hidden="true" /> <strong>{database.name}</strong> · {kind}</span>
-        <button type="button" className="btn btn-ghost" onClick={onClose}>ปิด</button>
+        <DbIcon size={14} strokeWidth={2} aria-hidden="true" />
+        <span style={{ flex: 1 }}>รันกับ <span className="query-db">{database.name}</span> · {kind}</span>
+        <button type="button" className="icon-btn" aria-label="ปิด" title="ปิด" onClick={onClose}><X size={16} strokeWidth={1.8} /></button>
       </div>
 
       <label className="query-step">
-        <span>1. ตรวจ SQL และแก้ค่าที่ต้องแทน</span>
-        <textarea className="textarea mono" rows={Math.min(12, draft.split("\n").length + 1)} spellCheck={false} value={draft}
+        <span className="query-label"><span className="query-num">1</span>ตรวจ SQL และแก้ค่าที่ต้องแทน เช่น {"{EMPLID}"}</span>
+        <textarea className="textarea mono query-input" rows={Math.min(12, draft.split("\n").length + 1)} spellCheck={false} value={draft}
           onChange={(e) => { setDraft(e.target.value); setReady(null); setTable(null); }} />
       </label>
       {!ready && (
@@ -92,17 +97,19 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
       {ready && (
         <>
           <div className="query-step">
-            <span>2. รันในเครื่องที่เข้าถึงฐานข้อมูลได้ (เช่น ใน RDP) แล้วคัดลอกผลพร้อมชื่อคอลัมน์</span>
-            <pre>{ready}</pre>
+            <span className="query-label"><span className="query-num">2</span>คัดลอกไปรันในที่ที่เข้าถึงฐานข้อมูลได้ แล้วคัดลอกผลพร้อมชื่อคอลัมน์กลับมา</span>
+            <pre className="query-sql mono">{ready}</pre>
+            <div className="perm-actions" style={{ flexWrap: "wrap", marginTop: 0 }}>
             <button type="button" className="btn" onClick={() => attempt(() => copy(ready))}>
               {copied ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : <Copy size={14} strokeWidth={2} aria-hidden="true" />} {copied ? "คัดลอกแล้ว" : "คัดลอกอีกครั้ง"}
             </button>
+            </div>
           </div>
           {!table && (
             <div className="query-step">
-              <label htmlFor={`res-${database.id}`}>3. วางผลที่นี่ หรือเลือกไฟล์ CSV</label>
-              <textarea id={`res-${database.id}`} className="textarea mono" rows={4} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <label className="query-label" htmlFor={`res-${database.id}`}><span className="query-num">3</span>วางผลที่นี่ หรือเลือกไฟล์ CSV</label>
+              <textarea id={`res-${database.id}`} className="textarea mono query-input" rows={4} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+              <div className="perm-actions" style={{ flexWrap: "wrap", marginTop: 0 }}>
                 <button type="button" className="btn btn-primary" disabled={!text.trim()} onClick={() => read(text)}>แสดงผล</button>
                 <label className="btn" style={{ cursor: "pointer" }}>
                   <FileUp size={14} strokeWidth={2} aria-hidden="true" /> เลือกไฟล์ CSV
@@ -120,8 +127,8 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
 
       {table?.error && (
         <div className="query-step">
-          <div className="err-box" style={{ whiteSpace: "pre-wrap" }}>{table.error}</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div className="err-box mono" style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{table.error}</div>
+          <div className="perm-actions" style={{ flexWrap: "wrap", marginTop: 0 }}>
             <button type="button" className="btn btn-primary" disabled={busy}
               onClick={() => ask(`SQL นี้รันกับ ${kind} แล้วเกิดข้อผิดพลาด ช่วยแก้ให้ถูกต้อง\n${block}\nข้อผิดพลาด:\n${table.error}`)}>
               <Sparkles size={14} strokeWidth={2} aria-hidden="true" /> ให้ AI แก้ SQL
@@ -133,7 +140,7 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
 
       {table && !table.error && (
         <div className="query-step">
-          <span role="status">
+          <span role="status" className="query-label">
             ได้ {table.rows.length.toLocaleString()} แถว
             {table.truncated && " (ถูกตัดตามจำนวนสูงสุด)"}
             {!table.truncated && table.rows.length >= database.maxRows && " — ครบจำนวนสูงสุดพอดี อาจมีมากกว่านี้"}
@@ -145,7 +152,7 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
               <tbody>{table.rows.slice(0, SHOWN_ROWS).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
             </table>
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div className="perm-actions" style={{ flexWrap: "wrap", alignItems: "center", marginTop: 0 }}>
             {database.sendToAi && (
               <button type="button" className="btn btn-primary" disabled={busy}
                 onClick={() => ask(`สรุปผลจาก ${database.name} (${table.rows.length} แถว)\n${block}`, { queryResult: { databaseId: database.id, sql: draft, table } })}>
@@ -155,7 +162,7 @@ function QueryPanel({ sql, onClose }: { sql: string; onClose: () => void }) {
             <button type="button" className="btn" onClick={() => save("xlsx")}>บันทึก Excel</button>
             <button type="button" className="btn" onClick={() => save("csv")}>บันทึก CSV</button>
             <button type="button" className="btn" onClick={() => setTable(null)}>วางผลใหม่</button>
-            {saved && <span className="muted">บันทึกแล้ว ✓</span>}
+            {saved && <span className="status ok"><Check size={14} strokeWidth={2} aria-hidden="true" />บันทึกแล้ว</span>}
           </div>
           <span className="field-hint">
             {database.sendToAi ? "กด \"ให้ AI สรุป\" จะส่งไม่เกิน 100 แถวให้โมเดล และคำตอบจะถูกเก็บในแชต" : "ผลอยู่ในเครื่องนี้และหายเมื่อปิดแชต · เปิดให้ AI อ่านได้ในตั้งค่า service"}
